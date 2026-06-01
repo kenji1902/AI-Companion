@@ -1,0 +1,127 @@
+:root {
+  /* Canvas */
+  --bg-canvas: #19191b;
+  --bg-surface: #1e1e21;
+  --bg-elevated: #242428;
+  --bg-hover: #2a2a2f;
+  --bg-active: #303035;
+
+  /* Borders */
+  --border-default: #2c2c30;
+  --border-muted: #3a3a3e;
+  --border-hover: #4a4a4e;
+  --border-white: #ffffff;
+
+  /* Text */
+  --text-primary: #ffffff;
+  --text-secondary: #c4c4cb;
+  --text-muted: #8a8a92;
+  --text-dim: #6b6b72;
+
+  /* Accent — green (Input) */
+  --accent-green: #30d158;
+  --accent-green-bright: #4ade80;
+  --accent-green-bg: #1a2e1a;
+  --accent-green-glow: rgba(48, 209, 88, 0.25);
+
+  /* Accent — indigo (LLM) */
+  --accent-indigo: #5e5ce6;
+  --accent-indigo-bright: #818cf8;
+  --accent-indigo-bg: #1a1a30;
+  --accent-indigo-glow: rgba(94, 92, 230, 0.25);
+
+  /* Accent — amber (Output) */
+  --accent-amber: #ff9f0a;
+  --accent-amber-bright: #fbbf24;
+  --accent-amber-bg: #2a2010;
+  --accent-amber-glow: rgba(255, 159, 10, 0.25);
+
+  /* Accent — purple (Transform) */
+  --accent-purple: #bf5af2;
+  --accent-purple-bright: #d08afe;
+  --accent-purple-bg: #1f1430;
+  --accent-purple-glow: rgba(191, 90, 242, 0.25);
+
+  /* Logo */
+  --logo-bg: #5e5ce6;
+
+  /* Edge */
+  --edge-connecting: #5e5ce6;
+
+  /* Background dots */
+  --dot-color: #2c2c30;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.app {
+  display: flex;
+  height: 100vh;
+  width: 100vw;
+  overflow: hidden;
+}
+
+.flow-area {
+  flex: 1;
+  height: 100vh;
+  position: relative;
+}
+
+/* ReactFlow overrides */
+.react-flow__background {
+  background: var(--bg-canvas) !important;
+}
+
+.react-flow__controls {
+  background: var(--bg-elevated);
+  border: 2px solid var(--border-muted);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.react-flow__controls-button {
+  background: var(--bg-elevated);
+  border-bottom: 2px solid var(--border-muted);
+  fill: var(--text-primary);
+  padding: 6px;
+  transition: background 0.15s ease;
+}
+
+.react-flow__controls-button:hover {
+  background: var(--bg-hover);
+}
+
+.react-flow__minimap {
+  border: 2px solid var(--border-muted);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.react-flow__attribution {
+  display: none;
+}
+
+/* ─── Loading screen ─── */
+.loading-screen {
+  width: 100%;
+  height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-dim);
+  letter-spacing: 0.02em;
+}
+

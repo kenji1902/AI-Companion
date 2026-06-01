@@ -1,0 +1,134 @@
+/* ─── Modal overlay ─── */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  animation: modalFadeIn 0.12s ease;
+}
+
+@keyframes modalFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.modal-content {
+  background: #1e1e21;
+  border: 2px solid var(--border-muted, #3a3a3e);
+  border-radius: 16px;
+  width: 90%;
+  max-width: 680px;
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
+  animation: modalSlideUp 0.15s ease;
+}
+
+/* Code editor gets wider */
+.modal-content-code {
+  max-width: 900px;
+  width: 95%;
+}
+
+@keyframes modalSlideUp {
+  from { transform: translateY(12px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px 12px 20px;
+  border-bottom: 2px solid var(--border-default, #2c2c30);
+  flex-shrink: 0;
+}
+
+.modal-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary, #ffffff);
+}
+
+.modal-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.modal-language-badge {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: var(--bg-elevated, #242428);
+  color: var(--text-dim, #6b6b72);
+  border: 1px solid var(--border-default, #2c2c30);
+}
+
+.modal-close-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 2px solid transparent;
+  background: transparent;
+  color: var(--text-dim, #6b6b72);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.12s ease;
+  padding: 0;
+}
+
+.modal-close-btn:hover {
+  color: var(--text-primary, #ffffff);
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--border-muted, #3a3a3e);
+}
+
+/* ─── Monaco Editor wrapper ─── */
+.modal-editor-wrapper {
+  padding: 0;
+  border-radius: 0 0 16px 16px;
+  overflow: hidden;
+  flex: 1;
+  min-height: 300px;
+}
+
+/* Remove border radius from the editor's internal elements */
+.modal-editor-wrapper .monaco-editor {
+  border-radius: 0 0 16px 16px;
+}
+
+/* ─── Textarea (for non-code) ─── */
+.modal-textarea {
+  padding: 16px 20px;
+  border: none;
+  border-radius: 0 0 16px 16px;
+  background: transparent;
+  color: var(--text-primary, #ffffff);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.6;
+  outline: none;
+  resize: none;
+  width: 100%;
+  min-height: 300px;
+  font-family: inherit;
+}
+
+.modal-textarea::placeholder {
+  color: #555;
+}

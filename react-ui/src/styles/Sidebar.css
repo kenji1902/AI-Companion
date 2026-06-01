@@ -1,0 +1,212 @@
+.sidebar {
+  width: 260px;
+  min-width: 260px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  padding: 24px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-right: 2px solid var(--border-default);
+  overflow-y: auto;
+}
+
+.sidebar-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 20px;
+  border-bottom: 2px solid var(--border-default);
+  margin-bottom: 16px;
+}
+
+.sidebar-header h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.02em;
+}
+
+.sidebar-save-status {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-dim);
+  margin-top: 1px;
+  letter-spacing: 0.02em;
+}
+
+.sidebar-logo {
+  width: 32px;
+  height: 32px;
+  background: var(--logo-bg);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 13px;
+  color: #fff;
+  flex-shrink: 0;
+}
+
+/* ─── Flow name row ─── */
+.sidebar-flow-name {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.sidebar-flow-name-input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 2px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  outline: none;
+  transition: border 0.12s ease;
+}
+
+.sidebar-flow-name-input:focus {
+  border-color: var(--accent-indigo);
+}
+
+.sidebar-flow-name-input::placeholder {
+  color: #555;
+}
+
+.sidebar-save-btn {
+  padding: 8px 14px;
+  border: 2px solid var(--accent-indigo);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--accent-indigo);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.12s ease;
+  white-space: nowrap;
+}
+
+.sidebar-save-btn:hover {
+  background: var(--accent-indigo);
+  color: #ffffff;
+}
+
+.sidebar-section-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-dim);
+  margin: 16px 0 8px 8px;
+}
+
+.draggable-node {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--bg-elevated);
+  border: 2px solid var(--border-default);
+  border-radius: 12px;
+  cursor: grab;
+  user-select: none;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  transition: all 0.12s ease;
+}
+
+.draggable-node:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-muted);
+  color: var(--text-primary);
+}
+
+.draggable-node:active {
+  cursor: grabbing;
+  background: var(--bg-active);
+  border-color: var(--accent-indigo);
+  transform: scale(0.96);
+}
+
+.node-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.node-icon.input-icon {
+  background: var(--accent-green);
+  color: #000000;
+}
+
+.node-icon.llm-icon {
+  background: var(--accent-indigo);
+  color: #ffffff;
+}
+
+.node-icon.output-icon {
+  background: var(--accent-amber);
+  color: #000000;
+}
+
+.node-icon.transform-icon {
+  background: var(--accent-purple);
+  color: #ffffff;
+}
+
+.node-config {
+  margin-top: 24px;
+  border-top: 2px solid var(--border-default);
+  padding-top: 20px;
+}
+
+.node-config h4 {
+  margin: 0 0 12px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.node-config label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.node-config input {
+  padding: 10px 12px;
+  border: 2px solid var(--border-default);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 500;
+  outline: none;
+  transition: border 0.12s ease;
+}
+
+.node-config input:focus {
+  border-color: var(--accent-indigo);
+}
+
+.node-config input::placeholder {
+  color: #555;
+}

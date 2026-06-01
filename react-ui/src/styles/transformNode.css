@@ -1,0 +1,202 @@
+/* ─── Transform Node internals ─── */
+
+.transform-body {
+  padding: 0 0 14px 0 !important;
+}
+
+/* Each collapsible section */
+.transform-section {
+  padding: 8px 16px 4px 16px;
+}
+
+.transform-section + .transform-section {
+  border-top: 2px solid var(--border-default);
+  padding-top: 10px;
+  margin-top: 4px;
+}
+
+.transform-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-dim);
+  margin-bottom: 6px;
+}
+
+/* Expand button (for description, code) */
+.transform-expand-btn {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  border: 1.5px solid transparent;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.12s ease;
+  padding: 0;
+  opacity: 0.6;
+}
+
+.transform-section-header:hover .transform-expand-btn {
+  opacity: 1;
+}
+
+.transform-expand-btn:hover {
+  color: var(--accent-purple);
+  border-color: var(--accent-purple);
+  background: rgba(191, 90, 242, 0.1);
+}
+
+/* Description preview */
+.transform-description {
+  font-size: 11px;
+  color: var(--text-dim);
+  font-weight: 500;
+  line-height: 1.5;
+  cursor: pointer;
+  padding: 4px 0;
+  word-break: break-word;
+  min-height: 18px;
+}
+
+.transform-description:hover {
+  color: var(--text-secondary);
+}
+
+/* Empty state */
+.transform-empty-hint {
+  font-size: 10px;
+  color: #555;
+  font-weight: 500;
+  font-style: italic;
+  padding: 2px 0 4px 0;
+}
+
+/* Add variable button */
+.transform-add-btn {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  border: 2px solid var(--accent-purple);
+  background: transparent;
+  color: var(--accent-purple);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.12s ease;
+  padding: 0;
+}
+
+.transform-add-btn:hover {
+  background: var(--accent-purple);
+  color: #000000;
+}
+
+/* Variable row */
+.transform-variable-row {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 4px;
+  align-items: center;
+}
+
+.transform-var-input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 2px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 500;
+  font-family: "JetBrains Mono", "Fira Code", monospace;
+  outline: none;
+  transition: border 0.12s ease;
+}
+
+.transform-var-input:focus {
+  border-color: var(--accent-purple);
+}
+
+.transform-var-input::placeholder {
+  color: #555;
+}
+
+/* Output tag */
+.transform-output-tag {
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: rgba(191, 90, 242, 0.15);
+  color: var(--accent-purple);
+  flex-shrink: 0;
+}
+
+/* Remove variable button */
+.transform-remove-btn {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  border: 2px solid transparent;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.12s ease;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.transform-remove-btn:hover {
+  color: #ff453a;
+  border-color: #ff453a;
+  background: rgba(255, 69, 58, 0.1);
+}
+
+/* Code preview (replaces textarea to avoid resize-drag conflict) */
+.transform-code-preview {
+  width: 100%;
+  padding: 8px 10px;
+  border: 2px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 500;
+  font-family: "JetBrains Mono", "Fira Code", monospace;
+  line-height: 1.6;
+  outline: none;
+  min-height: 48px;
+  cursor: pointer;
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 0;
+  transition: border 0.12s ease;
+}
+
+.transform-code-preview:hover {
+  border-color: var(--accent-purple);
+}

@@ -1,0 +1,252 @@
+/* ─── Kurzgesagt-style node: bold, flat, vivid ─── */
+
+.custom-node {
+  padding: 0;
+  border-radius: 16px;
+  border: 3px solid var(--border-muted);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 13px;
+  min-width: 180px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.custom-node:hover {
+  border-color: var(--border-hover);
+}
+
+.custom-node.selected {
+  border-color: var(--border-white);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.08);
+}
+
+/* Header */
+.node-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px 8px 18px;
+}
+
+.node-header-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.node-header-title {
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+}
+
+/* Body */
+.node-body {
+  padding: 4px 18px 14px 18px;
+}
+
+.node-body p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-dim);
+  font-weight: 500;
+}
+
+/* ─── Description row (shared across all nodes) ─── */
+.node-desc-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.node-desc-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-dim);
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  word-break: break-word;
+}
+
+.node-desc-text:hover {
+  color: var(--text-secondary);
+}
+
+.node-desc-expand-btn {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  border: 1.5px solid transparent;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 13px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.12s ease;
+  padding: 0;
+  flex-shrink: 0;
+  opacity: 0;
+}
+
+.custom-node:hover .node-desc-expand-btn,
+.node-desc-row:hover .node-desc-expand-btn {
+  opacity: 1;
+}
+
+.node-desc-expand-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-muted);
+  background: var(--bg-hover);
+}
+
+/* ─── Vivid node type colors ─── */
+
+/* Input */
+.input-node {
+  border-color: var(--accent-green);
+  background: var(--accent-green-bg);
+}
+
+.input-node:hover {
+  border-color: var(--accent-green-bright);
+}
+
+.input-node.selected {
+  border-color: var(--accent-green);
+  box-shadow: 0 0 24px var(--accent-green-glow);
+}
+
+.input-node .node-header-icon {
+  background: var(--accent-green);
+  color: #000000;
+}
+
+/* LLM */
+.llm-node {
+  border-color: var(--accent-indigo);
+  background: var(--accent-indigo-bg);
+}
+
+.llm-node:hover {
+  border-color: var(--accent-indigo-bright);
+}
+
+.llm-node.selected {
+  border-color: var(--accent-indigo);
+  box-shadow: 0 0 24px var(--accent-indigo-glow);
+}
+
+.llm-node .node-header-icon {
+  background: var(--accent-indigo);
+  color: #ffffff;
+}
+
+/* Output */
+.output-node {
+  border-color: var(--accent-amber);
+  background: var(--accent-amber-bg);
+}
+
+.output-node:hover {
+  border-color: var(--accent-amber-bright);
+}
+
+.output-node.selected {
+  border-color: var(--accent-amber);
+  box-shadow: 0 0 24px var(--accent-amber-glow);
+}
+
+.output-node .node-header-icon {
+  background: var(--accent-amber);
+  color: #000000;
+}
+
+/* Transform */
+.transform-node {
+  border-color: var(--accent-purple);
+  background: var(--accent-purple-bg);
+  min-width: 280px;
+}
+
+.transform-node:hover {
+  border-color: var(--accent-purple-bright);
+}
+
+.transform-node.selected {
+  border-color: var(--accent-purple);
+  box-shadow: 0 0 24px var(--accent-purple-glow);
+}
+
+.transform-node .node-header-icon {
+  background: var(--accent-purple);
+  color: #ffffff;
+}
+
+/* ─── Handles — big, bold, never move, just glow ─── */
+.react-flow__handle {
+  width: 14px !important;
+  height: 14px !important;
+  border: 3px solid var(--border-muted) !important;
+  border-radius: 50% !important;
+  background: var(--bg-canvas) !important;
+  transition: box-shadow 0.15s ease;
+  transform: none !important;
+}
+
+.react-flow__handle:hover {
+  transform: none !important;
+}
+
+.react-flow__handle-connecting {
+  transform: none !important;
+}
+
+/* Per-node handle colors */
+.input-node .react-flow__handle {
+  border-color: var(--accent-green) !important;
+  background: var(--accent-green) !important;
+}
+
+.input-node .react-flow__handle-connecting {
+  box-shadow: 0 0 20px var(--accent-green);
+}
+
+.llm-node .react-flow__handle {
+  border-color: var(--accent-indigo) !important;
+  background: var(--accent-indigo) !important;
+}
+
+.llm-node .react-flow__handle-connecting {
+  box-shadow: 0 0 20px var(--accent-indigo);
+}
+
+.output-node .react-flow__handle {
+  border-color: var(--accent-amber) !important;
+  background: var(--accent-amber) !important;
+}
+
+.output-node .react-flow__handle-connecting {
+  box-shadow: 0 0 20px var(--accent-amber);
+}
+
+.transform-node .react-flow__handle {
+  border-color: var(--accent-purple) !important;
+  background: var(--accent-purple) !important;
+}
+
+.transform-node .react-flow__handle-connecting {
+  box-shadow: 0 0 20px var(--accent-purple);
+}
