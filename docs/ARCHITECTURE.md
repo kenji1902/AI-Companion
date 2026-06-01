@@ -1,84 +1,84 @@
 # Architecture
 
+## Data Flow (Current)
+
+The React UI talks **directly** to Flask. The Node.js server is not in the critical path.
+
 ```
 Browser (React UI :3000)
-       |
-       v  (API calls proxied through Node)
-Node.js (Express :4000)  <- API gateway
-       |
-       v  (forwards /api/ai/* routes)
-Flask (Python :5000)     <- AI inference & processing
+  │
+  ├── services/api.js           HTTP fetch() + WebSocket
+  ├── services/serializer.js    ReactFlow state ↔ FlowDocument JSON
+  └── App.js                    Triggers saves, handles remote WS updates
+       │
+       ▼  POST /api/flow/save
+Flask (Python :5000)
+  ├── routes.py                 Handles save, load, broadcast
+  └── companion.db              SQLite (flows table)
+       │
+       ▼  WebSocket broadcast
+Other clients (tabs, other users)
 ```
 
-## Three Services
+## Services
 
 | Service | Port | Role | Tech |
 |---|---|---|---|
-| **React UI** | 3000 | Visual flow editor (ReactFlow) | React, ReactFlow, Monaco Editor |
-| **Node.js Server** | 4000 | API gateway, orchestration | Express |
-| **Python Flask Server** | 5000 | AI backend, save/load, WebSocket | Flask, flask-sock, SQLite |
+| React UI | 3000 | Visual flow editor | React, ReactFlow, Monaco Editor |
+| Flask | 5000 | AI backend, persistence, real-time sync | Flask, flask-sock, SQLite |
+| Node.js | 4000 | Optional auth / middleware (idle) | Express |
 
-## Data Flow for Save/Load
+## Node.js Server — When to Use It
 
-```
-React UI (3000)
-  │
-  ├── services/api.js            HTTP fetch() + WebSocket
-  ├── services/serializer.js     ReactFlow state ↔ FlowDocument JSON
-  └── App.js                     Triggers saves, handles remote WS updates
-       │
-       ▼  POST /api/flow/save (flow JSON)
-Flask (5000)
-  ├── routes.py                  Handles save, load, broadcast
-  └── companion.db               SQLite (flows table)
-       │
-       ▼  Broadcast via WebSocket
-Other clients (other browser tabs, other users)
-```
+The Node server is **optional**. It's only useful when:
+
+- **Auth** — JWT tokens, session management, API key validation before requests hit your backend
+- **Rate limiting** — Throttle API calls per user
+- **Multi-backend routing** — You expand beyond one Python server to multiple microservices
+- **WebSocket at scale** — flask-sock handles dozens of concurrent connections fine; Node handles thousands
+
+To put Node in the path, change `API_BASE` in `react-ui/src/services/api.js` from `http://localhost:5000` to `http://localhost:4000` and add auth middleware to the proxy.
 
 ## Project Structure
 
 ```
-├── package.json                  Root - unified scripts
+├── package.json                  Root scripts
 ├── docs/                         Documentation
-├── node-server/                  Node.js API gateway
-│   ├── index.js                  Entry point (Express app setup)
+├── node-server/                  Node.js (optional auth gateway)
+│   ├── index.js
 │   ├── package.json
-│   ├── .env
 │   └── src/
-│       ├── routes/
-│       │   └── ai.js             AI proxy route handler
-│       └── middleware/           (future: auth, validation, etc.)
+│       ├── routes/ai.js          AI proxy handler
+│       └── middleware/           (future: auth, validation)
 ├── python-server/                Python AI companion
 │   ├── requirements.txt
-│   ├── .venv/                    Virtual environment (auto-created)
+│   ├── .venv/                    Virtual env (auto-created)
 │   ├── run.py                    Entry point
 │   ├── .env
-│   └── ai_companion/             Flask application package
-│       ├── __init__.py           Flask app factory (CORS, WebSocket init)
-│       └── routes.py             AI endpoints + save/load/WS
-├── react-ui/                     Flow-based node editor
+│   └── ai_companion/
+│       ├── __init__.py           Flask app factory
+│       └── routes.py             All endpoints
+├── react-ui/                     Flow editor
 │   ├── package.json
-│   ├── public/
-│   │   └── index.html
+│   ├── public/index.html
 │   └── src/
 │       ├── index.js
-│       ├── App.js                ReactFlow canvas with drag-drop + save/WS logic
+│       ├── App.js                Canvas + save/WS logic
 │       ├── components/
-│       │   └── Sidebar.js        Node palette & configuration panel
+│       │   └── Sidebar.js        Palette & config panel
 │       ├── nodes/
-│       │   ├── index.js          Custom node type registry
+│       │   ├── index.js          Node type registry
 │       │   ├── InputNode.js
 │       │   ├── LlmNode.js
 │       │   ├── OutputNode.js
-│       │   └── TransformNode.js  Has variables, code editor, dynamic handles
+│       │   └── TransformNode.js  Variables, code editor, dynamic handles
 │       ├── services/
 │       │   ├── api.js            HTTP save/load + WebSocket client
-│       │   └── serializer.js     ReactFlow state ↔ FlowDocument converter
+│       │   └── serializer.js     ReactFlow state ↔ FlowDocument
 │       └── styles/
-│           ├── App.css           Global layout styles
-│           ├── Sidebar.css       Sidebar styles
-│           ├── nodeStyles.css    Custom node appearance
-│           └── transformNode.css Transform node-specific styles
+│           ├── App.css
+│           ├── Sidebar.css
+│           ├── nodeStyles.css
+│           └── transformNode.css
 └── README.md
 ```

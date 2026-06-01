@@ -1,28 +1,34 @@
 # API Reference
 
-## Node.js Server (:4000)
+## Flask Server (:5000) — Primary API
+
+React UI communicates with Flask directly. All endpoints at `http://localhost:5000`.
 
 | Endpoint | Method | Description |
 |---|---|---|
 | `/health` | GET | Health check |
-| `/api/ai/:endpoint` | POST | Proxies to Flask AI server |
+| `/api/flow/save` | POST | Save flow to SQLite + broadcast via WebSocket |
+| `/api/flow/load` | GET | Load saved flow from SQLite |
+| `/api/chat` | POST | Chat with AI companion (placeholder) |
+| `/api/node/process` | POST | Process a pipeline node (placeholder) |
+| `/ws` | WebSocket | Receive flow updates from other users |
 
-## Flask Server (:5000)
+## Node.js Server (:4000) — Optional
+
+Not in the critical path. Currently unused by React UI.
 
 | Endpoint | Method | Description |
 |---|---|---|
-| `/health` | GET | Health check — returns `{ "status": "ok", "service": "ai-companion" }` |
-| `/api/flow/save` | POST | Save the current flow to SQLite & broadcast via WebSocket |
-| `/api/flow/load` | GET | Load the most recently saved flow from SQLite |
-| `/api/chat` | POST | Chat with the AI companion (placeholder) |
-| `/api/node/process` | POST | Process a node in the pipeline (placeholder) |
-| `/ws` | WebSocket | Real-time flow sync (receives flow updates from other users) |
+| `/health` | GET | Health check |
+| `/api/ai/:endpoint` | POST | Proxies to Flask (reserved for future auth) |
+
+To activate: change `API_BASE` in `react-ui/src/services/api.js` to `http://localhost:4000`.
 
 ---
 
-## POST /api/flow/save
+### POST /api/flow/save
 
-**Request body:** FlowDocument JSON (see [FLOW_SCHEMA.md](./FLOW_SCHEMA.md))
+Request: FlowDocument JSON
 
 ```json
 {
@@ -34,40 +40,37 @@
 }
 ```
 
-**Response (200):**
+Response 200:
 ```json
 { "status": "ok" }
 ```
 
-**Response (400):**
+Response 400:
 ```json
 { "error": "No flow data provided" }
 ```
 
-**Side effects:**
-1. Writes to SQLite (`INSERT ... ON CONFLICT DO UPDATE`)
-2. Broadcasts the flow JSON to all connected WebSocket clients
+Side effects: SQLite upsert + WebSocket broadcast to all connected clients.
 
 ---
 
-## GET /api/flow/load
+### GET /api/flow/load
 
-**Response (200):** Full FlowDocument JSON
-
-**Response (404):**
+Response 200: Full FlowDocument JSON.  
+Response 404:
 ```json
 { "error": "No flow found" }
 ```
 
 ---
 
-## WS /ws (WebSocket)
+### WS /ws (WebSocket)
 
-**Protocol:** The server sends complete FlowDocument JSON messages to all connected clients whenever a save occurs.
+Server sends full FlowDocument JSON to all clients whenever a save occurs.
 
-**Direction:** Server → Client only (client does not send messages to the WS).
+Direction: Server → Client only.
 
-**Message format:**
+Message format:
 ```json
 {
   "id": "flow-main",
@@ -78,11 +81,11 @@
 }
 ```
 
-**Keep-alive:** The server blocks on `ws.receive()`. If the client disconnects, `receive()` returns `None` and the client is removed from the broadcast set.
+Keep-alive: Server blocks on `ws.receive()`. Client disconnect returns `None`, client removed from broadcast set.
 
 ---
 
-## POST /api/chat (Placeholder)
+### POST /api/chat (Placeholder)
 
 ```json
 // Request
@@ -94,7 +97,7 @@
 
 ---
 
-## POST /api/node/process (Placeholder)
+### POST /api/node/process (Placeholder)
 
 ```json
 // Request
@@ -106,7 +109,7 @@
 
 ---
 
-## GET /health
+### GET /health
 
 ```json
 { "status": "ok", "service": "ai-companion" }

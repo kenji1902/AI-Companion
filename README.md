@@ -3,8 +3,10 @@
 Full-stack application for building AI pipelines with a visual node editor (ReactFlow).
 
 - **React UI** — Drag-and-drop flow editor
-- **Node.js Server** — API gateway / orchestration
 - **Python Flask Server** — AI backend, persistence (SQLite), real-time sync (WebSocket)
+- **Node.js Server** — Optional auth / middleware layer (not in critical path)
+
+The React UI talks **directly** to Flask. The Node server is idle until you need auth or gateway logic.
 
 ---
 
@@ -33,8 +35,8 @@ npm run dev
 ```
 
 - React UI: http://localhost:3000
-- Node.js: http://localhost:4000
 - Flask: http://localhost:5000
+- Node (optional): http://localhost:4000
 
 ---
 
