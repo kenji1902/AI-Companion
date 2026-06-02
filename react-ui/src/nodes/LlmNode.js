@@ -1,8 +1,19 @@
 import React, { useCallback } from "react";
 import { Handle, Position } from "reactflow";
+import PlayButton from "../components/PlayButton";
+import { Bot } from "lucide-react";
 
 export default function LlmNode({ data, selected }) {
   const description = data.description || "";
+  const label = data.label || "LLM";
+  const executing = data.executing || false;
+
+  const updateLabel = useCallback(
+    (value) => {
+      data.onUpdate?.({ ...data, label: value });
+    },
+    [data]
+  );
 
   const updateDescription = useCallback(
     (value) => {
@@ -10,6 +21,14 @@ export default function LlmNode({ data, selected }) {
     },
     [data]
   );
+
+  const openLabelModal = useCallback(() => {
+    data.openModal?.({
+      title: `${data.label} — Edit Label`,
+      value: label,
+      onChange: updateLabel,
+    });
+  }, [data, label, updateLabel]);
 
   const openDescModal = useCallback(() => {
     data.openModal?.({
@@ -21,11 +40,21 @@ export default function LlmNode({ data, selected }) {
   }, [data, description, updateDescription]);
 
   return (
-    <div className={`custom-node llm-node ${selected ? "selected" : ""}`}>
+    <div className={`custom-node llm-node ${selected ? "selected" : ""} ${executing ? "executing" : ""}`}>
       <Handle type="target" position={Position.Left} />
       <div className="node-header">
-        <div className="node-header-icon">AI</div>
-        <span className="node-header-title">{data.label}</span>
+        <div className="node-header-icon">
+          <Bot size={18} strokeWidth={3} />
+        </div>
+        <span className="node-header-title" onClick={openLabelModal} title="Click to edit label">
+          {label}
+        </span>
+        {data.onPlay && (
+          <PlayButton
+            onPlay={() => data.onPlay(data.nodeId)}
+            running={data.running}
+          />
+        )}
       </div>
       <div className="node-body">
         <div className="node-desc-row">

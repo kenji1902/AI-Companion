@@ -19,6 +19,107 @@ export async function loadFlow() {
 }
 
 /**
+ * Execute a single node on the backend with resolved inputs.
+ */
+export async function executeNode(nodeId, nodeType, nodeLabel, inputs, config) {
+  const res = await fetch(`${API_BASE}/api/node/execute`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      node_id: nodeId,
+      node_type: nodeType,
+      node_label: nodeLabel,
+      inputs,
+      config,
+    }),
+  });
+  if (!res.ok) throw new Error(`Execute failed: ${res.status}`);
+  return res.json();
+}
+
+/**
+ * Execute a transform node with streaming stdout via SSE.
+ * Returns a ReadableStream-like object:
+ *   - onStdout(line)  - called for each stdout line as it's produced
+ *   - onResult(result) - called once with the final execution result
+ *   - onError(err)     - called if something fails
+ *
+ * Falls back to regular executeNode if the server doesn't support streaming.
+ */
+export function executeNodeStream(nodeId, nodeType, nodeLabel, inputs, config) {
+  const callbacks = { onStdout: () => {}, onResult: () => {}, onError: () => {} };
+
+  const run = async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/node/execute-stream`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          node_id: nodeId,
+          node_type: nodeType,
+          node_label: nodeLabel,
+          inputs,
+          config,
+        }),
+      });
+      
+      if (!res.ok) {
+        // Fallback to regular execution
+        const result = await executeNode(nodeId, nodeType, nodeLabel, inputs, config);
+        callbacks.onResult(result);
+        return;
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        
+        buffer += decoder.decode(value, { stream: true });
+        console.log(buffer);
+        // Parse SSE messages
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || ""; // keep incomplete line
+
+        for (const line of lines) {
+          if (line.startsWith("data: ")) {
+            try {
+              const msg = JSON.parse(line.slice(6));
+              if (msg.type === "stdout") {
+                callbacks.onStdout(msg.line);
+              } else if (msg.type === "result") {
+                callbacks.onResult(msg.data);
+              }
+            } catch (e) {
+              // skip unparseable messages
+            }
+          }
+        }
+      }
+    } catch (err) {
+      // Fallback: try regular execute
+      try {
+        const result = await executeNode(nodeId, nodeType, nodeLabel, inputs, config);
+        callbacks.onResult(result);
+      } catch (err2) {
+        callbacks.onError(err2);
+      }
+    }
+  };
+
+  run();
+
+  return {
+    onStdout: (cb) => { callbacks.onStdout = cb; },
+    onResult: (cb) => { callbacks.onResult = cb; },
+    onError: (cb) => { callbacks.onError = cb; },
+  };
+}
+
+/**
  * Connect to the WebSocket for real-time collaboration.
  * Calls onFlow(flowDocument) whenever a new flow is received from another user.
  * Returns { close } for cleanup.

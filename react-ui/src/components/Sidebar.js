@@ -1,11 +1,19 @@
 import React from "react";
 import "../styles/Sidebar.css";
+import { ArrowUpFromDot, Bot, ArrowLeftRight, ArrowDownToDot } from "lucide-react";
+
+const ICON_MAP = {
+  inputNode: ArrowUpFromDot,
+  llmNode: Bot,
+  transformNode: ArrowLeftRight,
+  outputNode: ArrowDownToDot,
+};
 
 const nodeTypesList = [
-  { type: "inputNode", label: "Input", icon: "I", iconClass: "input-icon", desc: "Entry point" },
-  { type: "llmNode", label: "LLM", icon: "AI", iconClass: "llm-icon", desc: "Language model" },
-  { type: "transformNode", label: "Transform", icon: "T", iconClass: "transform-icon", desc: "Process data" },
-  { type: "outputNode", label: "Output", icon: "O", iconClass: "output-icon", desc: "Result" },
+  { type: "inputNode", label: "Input", iconClass: "input-icon", desc: "Entry point" },
+  { type: "llmNode", label: "LLM", iconClass: "llm-icon", desc: "Language model" },
+  { type: "transformNode", label: "Transform", iconClass: "transform-icon", desc: "Process data" },
+  { type: "outputNode", label: "Output", iconClass: "output-icon", desc: "Result" },
 ];
 
 const onDragStart = (event, nodeType) => {
@@ -21,8 +29,6 @@ const SAVE_STATUS_LABELS = {
 };
 
 export default function Sidebar({
-  selectedNode,
-  updateNodeData,
   flowName,
   setFlowName,
   saveStatus,
@@ -63,53 +69,15 @@ export default function Sidebar({
           draggable
           onDragStart={(e) => onDragStart(e, n.type)}
         >
-          <div className={`node-icon ${n.iconClass}`}>{n.icon}</div>
+          <div className={`node-icon ${n.iconClass}`}>
+            {React.createElement(ICON_MAP[n.type], { size: 16, strokeWidth: 3 })}
+          </div>
           <div>
             <div>{n.label}</div>
             <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 1 }}>{n.desc}</div>
           </div>
         </div>
       ))}
-
-      {selectedNode && selectedNode.type === "transformNode" && (
-        <div className="node-config">
-          <h4>Transform Config</h4>
-          <label>
-            Label
-            <input
-              type="text"
-              value={selectedNode.data.label}
-              onChange={(e) =>
-                updateNodeData(selectedNode.id, { label: e.target.value })
-              }
-            />
-          </label>
-          <div style={{ marginTop: 12 }}>
-            <label>
-              Variables
-              <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 2 }}>
-                Add/edit variables inside the node. Each variable creates an input handle.
-              </div>
-            </label>
-          </div>
-        </div>
-      )}
-
-      {selectedNode && selectedNode.type !== "transformNode" && (
-        <div className="node-config">
-          <h4>Configure</h4>
-          <label>
-            Label
-            <input
-              type="text"
-              value={selectedNode.data.label}
-              onChange={(e) =>
-                updateNodeData(selectedNode.id, { label: e.target.value })
-              }
-            />
-          </label>
-        </div>
-      )}
     </aside>
   );
 }

@@ -1,0 +1,53 @@
+{
+  "name": "Sample Math Flow",
+  "nodes": [
+    {
+      "id": "input-1",
+      "type": "inputNode",
+      "data": {
+        "label": "Numbers",
+        "description": "10"
+      },
+      "position": { "x": 100, "y": 0 }
+    },
+    {
+      "id": "input-2",
+      "type": "inputNode",
+      "data": {
+        "label": "Multiplier",
+        "description": "20"
+      },
+      "position": { "x": 100, "y": 150 }
+    },
+    {
+      "id": "transform-1",
+      "type": "transformNode",
+      "data": {
+        "label": "Add & Multiply",
+        "variables": [
+          { "name": "x", "value": "0" },
+          { "name": "y", "value": "0" }
+        ],
+        "outputs": [
+          { "name": "sum" },
+          { "name": "product" }
+        ],
+        "code": "sum = int(x) + int(y)\nproduct = int(x) * int(y)\nprint(f\"Sum: {sum}, Product: {product}\")"
+      },
+      "position": { "x": 350, "y": 75 }
+    },
+    {
+      "id": "output-1",
+      "type": "outputNode",
+      "data": {
+        "label": "Result"
+      },
+      "position": { "x": 650, "y": 75 }
+    }
+  ],
+  "edges": [
+    { "source": "input-1", "target": "transform-1", "sourceHandle": "output", "targetHandle": "var-x" },
+    { "source": "input-2", "target": "transform-1", "sourceHandle": "output", "targetHandle": "var-y" },
+    { "source": "transform-1", "target": "output-1", "sourceHandle": "out-sum", "targetHandle": "input" }
+  ]
+}

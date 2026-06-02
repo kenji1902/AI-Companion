@@ -1,11 +1,15 @@
 import React, { useCallback } from "react";
 import { Handle, Position } from "reactflow";
+import PlayButton from "../components/PlayButton";
+import { ArrowLeftRight } from "lucide-react";
 
 const VAR_PREFIX = "var-";
 const OUT_PREFIX = "out-";
 
-const HANDLE_TOP = 62;
-const HANDLE_GAP = 36;
+const INPUT_HANDLE_TOP = 166;
+const INPUT_HANDLE_GAP = 31;
+const OUTPUT_HANDLE_TOP = 337;
+const OUTPUT_HANDLE_GAP = 31;
 
 const DEFAULT_CODE = `# Variables are available as local variables
 # Use them directly in your code
@@ -14,10 +18,19 @@ result = None
 `;
 
 export default function TransformNode({ data, selected }) {
+  const label = data.label || "Transform";
   const variables = data.variables || [];
   const outputs = data.outputs || [];
   const code = data.code || DEFAULT_CODE;
   const description = data.description || "";
+  const executing = data.executing || false;
+
+  const updateLabel = useCallback(
+    (value) => {
+      data.onUpdate?.({ ...data, label: value });
+    },
+    [data]
+  );
 
   // ─── Input variables ───
 
@@ -96,6 +109,14 @@ export default function TransformNode({ data, selected }) {
     });
   }, [data, description, updateDescription]);
 
+  const openLabelModal = useCallback(() => {
+    data.openModal?.({
+      title: `${data.label} — Edit Label`,
+      value: label,
+      onChange: updateLabel,
+    });
+  }, [data, label, updateLabel]);
+
   const openCodeModal = useCallback(() => {
     data.openModal?.({
       title: `${data.label} — Python Code`,
@@ -106,15 +127,22 @@ export default function TransformNode({ data, selected }) {
   }, [data, code, updateCode]);
 
   return (
-    <div className={`custom-node transform-node ${selected ? "selected" : ""}`}>
+    <div className={`custom-node transform-node ${selected ? "selected" : ""} ${executing ? "executing" : ""}`}>
       {/* ─── Input handles (left side) ─── */}
+      <Handle
+          key={'default-input'}
+          type="target"
+          position={Position.Left}
+          id={`default-input`}
+          style={{ top: 25 }}
+        />
       {variables.map((v, i) => (
         <Handle
           key={v.name}
           type="target"
           position={Position.Left}
           id={`${VAR_PREFIX}${v.name}`}
-          style={{ top: HANDLE_TOP + i * HANDLE_GAP }}
+          style={{ top: INPUT_HANDLE_TOP + i * INPUT_HANDLE_GAP }}
         />
       ))}
 
@@ -125,13 +153,23 @@ export default function TransformNode({ data, selected }) {
           type="source"
           position={Position.Right}
           id={`${OUT_PREFIX}${v.name}`}
-          style={{ top: HANDLE_TOP + i * HANDLE_GAP }}
+          style={{ top: OUTPUT_HANDLE_TOP + i * OUTPUT_HANDLE_GAP }}
         />
       ))}
 
       <div className="node-header">
-        <div className="node-header-icon">T</div>
-        <span className="node-header-title">{data.label}</span>
+        <div className="node-header-icon">
+          <ArrowLeftRight size={18} strokeWidth={3} />
+        </div>
+        <span className="node-header-title" onClick={openLabelModal} title="Click to edit label">
+          {label}
+        </span>
+        {data.onPlay && (
+          <PlayButton
+            onPlay={() => data.onPlay(data.nodeId)}
+            running={data.running}
+          />
+        )}
       </div>
 
       <div className="node-body transform-body">

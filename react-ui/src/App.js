@@ -13,10 +13,13 @@ import "reactflow/dist/style.css";
 import "./styles/App.css";
 import "./styles/nodeStyles.css";
 import "./styles/transformNode.css";
+import "./styles/dataVisualizer.css";
 import Sidebar from "./components/Sidebar";
 import ModalEditor from "./components/ModalEditor";
+import DataVisualizer from "./components/DataVisualizer";
 import { saveFlow, loadFlow, connectFlowWS } from "./services/api";
 import { serializeFlow, deserializeFlow } from "./services/serializer";
+import { runFromNode } from "./services/graphResolver";
 import { nodeTypes } from "./nodes";
 
 function cssVar(name) {
@@ -65,6 +68,11 @@ function Flow() {
   const [loaded, setLoaded] = useState(false);
   const [flowName, setFlowName] = useState("Main Flow");
   const [saveStatus, setSaveStatus] = useState("saved");
+  const [execResults, setExecResults] = useState(null);
+  const [executionOrder, setExecutionOrder] = useState([]);
+  const [currentlyExecutingId, setCurrentlyExecutingId] = useState(null);
+  const [isExecuting, setIsExecuting] = useState(false);
+  const [showResults, setShowResults] = useState(false);
   const reactFlowInstance = useRef(null);
   const nodesRef = useRef(nodes);
   const edgesRef = useRef(edges);
@@ -113,7 +121,6 @@ function Flow() {
   );
 
   useEffect(() => {
-    let wsCleanup = null;
     loadFlow()
       .then((flow) => {
         if (flow && flow.nodes && flow.nodes.length > 0) {
@@ -124,12 +131,14 @@ function Flow() {
         }
       })
       .catch(() => {})
-      .finally(() => {
-        setLoaded(true);
-        wsCleanup = connectFlowWS(handleRemoteFlow);
-      });
-    return () => wsCleanup?.close();
-  }, [setNodes, setEdges, handleRemoteFlow]);
+      .finally(() => setLoaded(true));
+  }, [setNodes, setEdges]);
+
+  useEffect(() => {
+    if (!loaded) return;
+    const ws = connectFlowWS(handleRemoteFlow);
+    return () => ws.close();
+  }, [loaded, handleRemoteFlow]);
 
   const onInit = useCallback((rfi) => { reactFlowInstance.current = rfi; }, []);
 
@@ -162,7 +171,7 @@ function Flow() {
   );
 
   const onNodeClick = useCallback((_, n) => setSelectedNode(n), []);
-  const onPaneClick = useCallback(() => setSelectedNode(null), []);
+  const onPaneClick = useCallback(() => { setSelectedNode(null); }, []);
 
   const handleNodesChange = useCallback(
     (changes) => { onNodesChange(changes); triggerSave(); },
@@ -185,12 +194,122 @@ function Flow() {
     [setNodes]
   );
 
+  // ─── Play / Execute from a node ───
+
+  const handlePlay = useCallback(
+    async (nodeId) => {
+      setIsExecuting(true);
+      setCurrentlyExecutingId(nodeId);
+      setExecResults(null);
+      setExecutionOrder([]);
+      setShowResults(true);
+
+      // Build placeholder results from execution order
+      const graph = buildGraphLocal(nodesRef.current, edgesRef.current);
+      const order = topologicalSortLocal(nodeId, graph);
+      setExecutionOrder(order);
+
+      // Create placeholder results — all in "waiting" state
+      const placeholders = order.map((id) => {
+        const node = nodesRef.current.find((n) => n.id === id);
+        return {
+          node_id: id,
+          node_type: node?.type || "unknown",
+          node_label: node?.data?.label || id,
+          outputs: {},
+          execution_log: {},
+          error: null,
+          _status: "waiting",
+        };
+      });
+      setExecResults(placeholders);
+
+      // Build a map for quick lookups
+      let resultMap = {};
+      order.forEach((id) => { resultMap[id] = true; });
+
+      try {
+        await runFromNode(nodeId, nodesRef.current, edgesRef.current, {
+          onNodeStart: (executingNodeId) => {
+            setCurrentlyExecutingId(executingNodeId);
+            if (executingNodeId) {
+              setExecResults((prev) =>
+                (prev || []).map((r) =>
+                  r.node_id === executingNodeId
+                    ? { ...r, _status: "running" }
+                    : r
+                )
+              );
+            }
+          },
+          onNodeResult: (result) => {
+            setExecResults((prev) =>
+              (prev || []).map((r) =>
+                r.node_id === result.node_id
+                  ? {
+                      ...result,
+                      _status: "done",
+                      // Preserve live stdout from streaming (backend result won't have it)
+                      execution_log: {
+                        ...result.execution_log,
+                        stdout:
+                          result.execution_log?.stdout ||
+                          r.execution_log?.stdout ||
+                          "",
+                      },
+                    }
+                  : r
+              )
+            );
+          },
+          onNodeStdout: (nodeId, line) => {
+            // Append each new line to stdout in real-time
+            setExecResults((prev) =>
+              (prev || []).map((r) =>
+                r.node_id === nodeId
+                  ? {
+                      ...r,
+                      execution_log: {
+                        ...(r.execution_log || {}),
+                        stdout: (r.execution_log?.stdout || "") + line + "\n",
+                      },
+                    }
+                  : r
+              )
+            );
+          },
+        });
+      } catch (err) {
+        setExecResults((prev) =>
+          (prev || []).map((r) =>
+            r._status === "running"
+              ? { ...r, error: err.message, _status: "error" }
+              : r
+          )
+        );
+      } finally {
+        setIsExecuting(false);
+        setCurrentlyExecutingId(null);
+      }
+    },
+    []
+  );
+
+  // ─── Compute which edge colors to show during execution ───
+
+  const [confirmingEdge, setConfirmingEdge] = useState(null);
+
   const enrichedNodes = nodes.map((n) => ({
     ...n,
     data: {
       ...n.data,
+      nodeId: n.id,
       onUpdate: (updatedData) => { updateNodeData(n.id, updatedData); triggerSave(); },
       openModal: (m) => setModal(m),
+      onPlay: handlePlay,
+      running: isExecuting,
+      executing: currentlyExecutingId === n.id,
+      isExecuting: isExecuting,
     },
   }));
 
@@ -223,12 +342,24 @@ function Flow() {
           nodeTypes={nodeTypes}
           connectionLineStyle={{ stroke: cssVar("--edge-connecting"), strokeWidth: 3 }}
           fitView
+          panOnDrag={!modal}
+          zoomOnScroll={!modal}
+          panOnScroll={false}
+          selectionOnDrag={false}
         >
           <Controls />
           <MiniMap />
           <Background variant="dots" gap={24} size={3} color={cssVar("--dot-color")} />
         </ReactFlow>
       </div>
+      {/* Data visualizer panel — always rendered, slides via CSS */}
+      <DataVisualizer
+        results={execResults}
+        show={showResults}
+        onClose={() => setShowResults(false)}
+        onOpen={() => setShowResults(true)}
+        isExecuting={isExecuting}
+      />
       {modal && createPortal(
         <ModalEditor
           title={modal.title}
@@ -245,4 +376,32 @@ function Flow() {
 
 export default function App() {
   return <ReactFlowProvider><Flow /></ReactFlowProvider>;
+}
+
+// Inline local graph utilities to avoid import circularities
+function buildGraphLocal(nodes, edges) {
+  const graph = {};
+  for (const node of nodes) {
+    graph[node.id] = { node, upstream: [], downstream: [] };
+  }
+  for (const edge of edges) {
+    if (graph[edge.source]) graph[edge.source].downstream.push(edge);
+    if (graph[edge.target]) graph[edge.target].upstream.push(edge);
+  }
+  return graph;
+}
+
+function topologicalSortLocal(startNodeId, graph) {
+  const visited = new Set();
+  const order = [];
+  function collectUpstream(nodeId) {
+    if (visited.has(nodeId)) return;
+    visited.add(nodeId);
+    const entry = graph[nodeId];
+    if (!entry) return;
+    for (const edge of entry.upstream) collectUpstream(edge.source);
+    order.push(nodeId);
+  }
+  collectUpstream(startNodeId);
+  return order;
 }

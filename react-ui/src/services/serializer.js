@@ -113,15 +113,27 @@ export function deserializeFlow(flow) {
     },
   }));
 
-  const edges = (flow.edges || []).map((e) => ({
-    id: e.id,
-    source: e.source,
-    sourceHandle: e.sourceHandle,
-    target: e.target,
-    targetHandle: e.targetHandle,
-    animated: true,
-    style: {}, // style will be set by onConnect logic
-  }));
+  // Build a color map from node types
+  const EDGE_COLOR_MAP = {
+    inputNode: getComputedStyle(document.documentElement).getPropertyValue("--accent-green").trim(),
+    llmNode: getComputedStyle(document.documentElement).getPropertyValue("--accent-indigo").trim(),
+    outputNode: getComputedStyle(document.documentElement).getPropertyValue("--accent-amber").trim(),
+    transformNode: getComputedStyle(document.documentElement).getPropertyValue("--accent-purple").trim(),
+  };
+
+  const edges = (flow.edges || []).map((e) => {
+    const sourceNode = nodes.find((n) => n.id === e.source);
+    const color = EDGE_COLOR_MAP[sourceNode?.type] || "#3a3a3e";
+    return {
+      id: e.id,
+      source: e.source,
+      sourceHandle: e.sourceHandle,
+      target: e.target,
+      targetHandle: e.targetHandle,
+      animated: true,
+      style: { stroke: color, strokeWidth: 3 },
+    };
+  });
 
   return { nodes, edges };
 }

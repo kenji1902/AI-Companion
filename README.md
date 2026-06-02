@@ -20,6 +20,7 @@ The React UI talks **directly** to Flask. The Node server is idle until you need
 | Save & load logic (triggers, debounce, serializer) | [docs/SAVE_LOAD.md](./docs/SAVE_LOAD.md) |
 | WebSocket real-time sync & conflict prevention | [docs/WEBSOCKET_SYNC.md](./docs/WEBSOCKET_SYNC.md) |
 | Node types & how to add a new one | [docs/NODE_TYPES.md](./docs/NODE_TYPES.md) |
+| Pipeline execution (graph resolver, play button, visualizer) | [docs/PIPELINE_EXECUTION.md](./docs/PIPELINE_EXECUTION.md) |
 | Full API reference | [docs/API_REFERENCE.md](./docs/API_REFERENCE.md) |
 
 ---

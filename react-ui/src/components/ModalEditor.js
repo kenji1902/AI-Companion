@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Editor, { loader } from "@monaco-editor/react";
 import "../styles/modalEditor.css";
 
@@ -60,6 +60,19 @@ export default function ModalEditor({
   const editorRef = useRef(null);
   const isCode = language !== "text";
 
+  // Local state for the editor value so keystrokes don't get reverted
+  const [localValue, setLocalValue] = useState(value);
+
+  // Sync from parent if value changes externally (rare, but safe)
+  useEffect(() => {
+    setLocalValue(value);
+  }, [value]);
+
+  const handleChange = useCallback((newValue) => {
+    setLocalValue(newValue);
+    onChange(newValue);
+  }, [onChange]);
+
   const handleEditorDidMount = useCallback((editor) => {
     editorRef.current = editor;
     // Delayed focus to ensure DOM is ready
@@ -80,7 +93,7 @@ export default function ModalEditor({
     }
   }, []);
 
-  // Handle Escape only — never interfere with other keys
+  // Handle Escape on the modal content itself (not capture)
   const handleKeyDown = useCallback(
     (e) => {
       if (e.key === "Escape") {
@@ -95,6 +108,21 @@ export default function ModalEditor({
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [handleKeyDown]);
+
+  // Stop space key from reaching ReactFlow's document-level pan handler (capture phase)
+  const handleSpaceCapture = useCallback(
+    (e) => {
+      if (e.code === "Space" || e.keyCode === 32) {
+        e.stopPropagation();
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    window.addEventListener("keydown", handleSpaceCapture, true);
+    return () => window.removeEventListener("keydown", handleSpaceCapture, true);
+  }, [handleSpaceCapture]);
 
   // Prevent overlay mousedown from stealing focus from Monaco
   const handleOverlayMouseDown = useCallback((e) => {
@@ -148,8 +176,8 @@ export default function ModalEditor({
             <Editor
               height="55vh"
               language={monacoLang}
-              value={value}
-              onChange={onChange}
+              value={localValue}
+              onChange={handleChange}
               theme="companion-dark"
               onMount={handleEditorDidMount}
               options={{
@@ -179,8 +207,8 @@ export default function ModalEditor({
         ) : (
           <textarea
             className="modal-textarea"
-            value={value}
-            onChange={(e) => onChange(e.target.value)}
+            value={localValue}
+            onChange={(e) => handleChange(e.target.value)}
             spellCheck={false}
             autoFocus
           />

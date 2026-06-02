@@ -11,6 +11,7 @@ React UI communicates with Flask directly. All endpoints at `http://localhost:50
 | `/api/flow/load` | GET | Load saved flow from SQLite |
 | `/api/chat` | POST | Chat with AI companion (placeholder) |
 | `/api/node/process` | POST | Process a pipeline node (placeholder) |
+| `/api/node/execute` | POST | Execute a single node with resolved inputs (see PIPELINE_EXECUTION.md) |
 | `/ws` | WebSocket | Receive flow updates from other users |
 
 ## Node.js Server (:4000) — Optional
