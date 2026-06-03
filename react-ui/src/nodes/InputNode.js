@@ -1,43 +1,11 @@
-import React, { useCallback } from "react";
+import React from "react";
 import { Handle, Position } from "reactflow";
 import PlayButton from "../components/PlayButton";
 import { ArrowUpFromDot } from "lucide-react";
+import { useNodeMeta } from "./shared/useNodeMeta";
 
 export default function InputNode({ data, selected }) {
-  const description = data.description || "";
-  const executing = data.executing || false;
-  const label = data.label || "Input";
-
-  const updateLabel = useCallback(
-    (value) => {
-      data.onUpdate?.({ ...data, label: value });
-    },
-    [data]
-  );
-  
-  const updateDescription = useCallback(
-    (value) => {
-      data.onUpdate?.({ ...data, description: value });
-    },
-    [data]
-  );
-
-  const openLabelModal = useCallback(() => {
-    data.openModal?.({
-      title: `${data.label} — Edit Label`,
-      value: label,
-      onChange: updateLabel,
-    });
-  }, [data, label, updateLabel]);
-
-  const openDescModal = useCallback(() => {
-    data.openModal?.({
-      title: `${data.label} — Description`,
-      value: description,
-      onChange: updateDescription,
-      language: "text",
-    });
-  }, [data, description, updateDescription]);
+  const { label, description, executing, openLabelModal, openDescModal } = useNodeMeta(data);
 
   return (
     <div className={`custom-node input-node ${selected ? "selected" : ""} ${executing ? "executing" : ""}`}>

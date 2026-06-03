@@ -1,21 +1,22 @@
-/* ─── Transform Node internals ─── */
+/* ─── Node feature sections (used by any node with sections) ─── */
 
-.transform-body {
+.node-feature-body {
   padding: 0 0 14px 0 !important;
 }
 
 /* Each collapsible section */
-.transform-section {
+.node-feature-section {
   padding: 8px 16px 4px 16px;
+  min-width: 200px;
 }
 
-.transform-section + .transform-section {
+.node-feature-section + .node-feature-section {
   border-top: 2px solid var(--border-default);
   padding-top: 10px;
   margin-top: 4px;
 }
 
-.transform-section-header {
+.node-feature-section-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -28,7 +29,7 @@
 }
 
 /* Expand button (for description, code) */
-.transform-expand-btn {
+.node-feature-expand-btn {
   width: 20px;
   height: 20px;
   border-radius: 5px;
@@ -47,18 +48,18 @@
   opacity: 0.6;
 }
 
-.transform-section-header:hover .transform-expand-btn {
+.node-feature-section-header:hover .node-feature-expand-btn {
   opacity: 1;
 }
 
-.transform-expand-btn:hover {
+.node-feature-expand-btn:hover {
   color: var(--accent-purple);
   border-color: var(--accent-purple);
   background: rgba(191, 90, 242, 0.1);
 }
 
 /* Description preview */
-.transform-description {
+.node-feature-description {
   font-size: 11px;
   color: var(--text-dim);
   font-weight: 500;
@@ -69,12 +70,12 @@
   min-height: 18px;
 }
 
-.transform-description:hover {
+.node-feature-description:hover {
   color: var(--text-secondary);
 }
 
 /* Empty state */
-.transform-empty-hint {
+.node-feature-empty-hint {
   font-size: 10px;
   color: #555;
   font-weight: 500;
@@ -83,7 +84,7 @@
 }
 
 /* Add variable button */
-.transform-add-btn {
+.node-feature-add-btn {
   width: 20px;
   height: 20px;
   border-radius: 5px;
@@ -101,20 +102,20 @@
   padding: 0;
 }
 
-.transform-add-btn:hover {
+.node-feature-add-btn:hover {
   background: var(--accent-purple);
   color: #000000;
 }
 
 /* Variable row */
-.transform-variable-row {
+.node-feature-variable-row {
   display: flex;
   gap: 4px;
   margin-bottom: 4px;
   align-items: center;
 }
 
-.transform-var-input {
+.node-feature-var-input {
   flex: 1;
   min-width: 0;
   padding: 5px 8px;
@@ -129,16 +130,16 @@
   transition: border 0.12s ease;
 }
 
-.transform-var-input:focus {
+.node-feature-var-input:focus {
   border-color: var(--accent-purple);
 }
 
-.transform-var-input::placeholder {
+.node-feature-var-input::placeholder {
   color: #555;
 }
 
 /* Output tag */
-.transform-output-tag {
+.node-feature-output-tag {
   font-size: 9px;
   font-weight: 700;
   text-transform: uppercase;
@@ -151,7 +152,7 @@
 }
 
 /* Remove variable button */
-.transform-remove-btn {
+.node-feature-remove-btn {
   width: 20px;
   height: 20px;
   border-radius: 5px;
@@ -170,14 +171,14 @@
   flex-shrink: 0;
 }
 
-.transform-remove-btn:hover {
+.node-feature-remove-btn:hover {
   color: #ff453a;
   border-color: #ff453a;
   background: rgba(255, 69, 58, 0.1);
 }
 
-/* Code preview (replaces textarea to avoid resize-drag conflict) */
-.transform-code-preview {
+/* Code preview */
+.node-feature-code-preview {
   width: 100%;
   padding: 8px 10px;
   border: 2px solid var(--border-default);
@@ -197,6 +198,7 @@
   transition: border 0.12s ease;
 }
 
-.transform-code-preview:hover {
+.node-feature-code-preview:hover {
   border-color: var(--accent-purple);
 }
+
