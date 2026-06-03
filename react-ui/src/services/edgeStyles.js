@@ -1,0 +1,24 @@
+/**
+ * Edge style helpers.
+ * Computes edge colors based on the source node type.
+ */
+
+function cssVar(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+const EDGE_COLORS = {};
+
+function refreshEdgeColors() {
+  EDGE_COLORS.inputNode = cssVar("--accent-green");
+  EDGE_COLORS.llmNode = cssVar("--accent-indigo");
+  EDGE_COLORS.outputNode = cssVar("--accent-amber");
+  EDGE_COLORS.transformNode = cssVar("--accent-purple");
+}
+
+refreshEdgeColors();
+
+export function getEdgeStyle(sourceNode) {
+  const color = EDGE_COLORS[sourceNode?.type] || cssVar("--border-muted");
+  return { stroke: color, strokeWidth: 3 };
+}
