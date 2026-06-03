@@ -1,6 +1,5 @@
 import React from "react";
 import { Handle, Position } from "reactflow";
-import PlayButton from "../components/PlayButton";
 import { ArrowLeftRight } from "lucide-react";
 import { useNodeMeta } from "./shared/useNodeMeta";
 import { useVariableInputs } from "./features/VariableInputs/useVariableInputs";
@@ -10,6 +9,7 @@ import { DynamicOutputHandles } from "./features/DynamicOutputs/DynamicOutputHan
 import { useCodeEditor } from "./features/CodeEditor/useCodeEditor";
 import { CodeEditorPreview } from "./features/CodeEditor/CodeEditorPreview";
 import { DescriptionSection } from "./features/Description/DescriptionSection";
+import { HeaderSection } from "./features/Header/HeaderSection";
 import { useDynamicHandleTop } from "./features/sectionMetrics";
 
 export default function TransformNode({ data, selected }) {
@@ -36,27 +36,14 @@ export default function TransformNode({ data, selected }) {
         style={{ top: 25 }}
       />
 
-      <div className="node-header">
-        <div className="node-header-icon">
-          <ArrowLeftRight size={18} strokeWidth={3} />
-        </div>
-        <span className="node-header-title" onClick={openLabelModal} title="Click to edit label">
-          {label}
-        </span>
-        {data.onPlay && (
-          <PlayButton
-            onPlay={() => data.onPlay(data.nodeId)}
-            running={data.running}
-          />
-        )}
-      </div>
+      <HeaderSection icon={ArrowLeftRight} label={label} data={data} openLabelModal={openLabelModal} />
 
       <div className="node-body node-feature-body">
         <DescriptionSection description={description} onEdit={openDescModal} />
         <div ref={measureRef}>
           <VariableInputHandles {...inputs} />
         </div>
-        <DynamicOutputHandles {...outputs} handleTop={handleTop + 70} handleGap={31} />
+        <DynamicOutputHandles {...outputs} handleTop={handleTop} handleGap={31} />
         <CodeEditorPreview code={code.code} onOpen={code.openEditor} />
           </div>
     </div>
