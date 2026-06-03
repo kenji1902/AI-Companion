@@ -14,9 +14,12 @@ import "./styles/App.css";
 import "./styles/nodeStyles.css";
 import "./styles/transformNode.css";
 import "./styles/dataVisualizer.css";
+import "./styles/terminal.css";
 import Sidebar from "./components/Sidebar";
 import ModalEditor from "./components/ModalEditor";
 import DataVisualizer from "./components/DataVisualizer";
+import TerminalPanel from "./components/TerminalPanel";
+import TerminalToggle from "./components/TerminalToggle";
 import { nodeTypes } from "./nodes";
 import { getEdgeStyle } from "./services/edgeStyles";
 import { useFlowPersistence } from "./hooks/useFlowPersistence";
@@ -53,6 +56,10 @@ function Flow() {
     setNodeSkip,
     getCachedResult,
   } = useFlowExecution(nodesRef, edgesRef);
+
+  // --- Terminal ---
+  const [showTerminal, setShowTerminal] = useState(false);
+  const [terminalHeight, setTerminalHeight] = useState(200);
 
   // --- Event handlers ---
 
@@ -190,6 +197,15 @@ function Flow() {
           <Background variant="dots" gap={24} size={3} color={cssVar("--dot-color")} />
         </ReactFlow>
       </div>
+      <TerminalPanel
+        show={showTerminal}
+        height={terminalHeight}
+        setHeight={setTerminalHeight}
+      />
+      <TerminalToggle
+        show={showTerminal}
+        onToggle={() => setShowTerminal(!showTerminal)}
+      />
       <DataVisualizer
         results={execResults}
         show={showResults}

@@ -1,5 +1,5 @@
-const API_BASE = process.env.REACT_APP_API_URL || "http://localhost:5000";
-const WS_BASE = process.env.REACT_APP_WS_URL || "ws://localhost:5000";
+const API_BASE = process.env.REACT_APP_API_URL || "http://localhost:4000";
+const WS_BASE = process.env.REACT_APP_WS_URL || "ws://localhost:4000";
 
 export async function saveFlow(flow) {
   const res = await fetch(`${API_BASE}/api/flow/save`, {
@@ -129,7 +129,7 @@ export function connectFlowWS(onFlow) {
   let reconnectTimer = null;
   let closed = false;
 
-  function connect() {
+    function connect() {
     if (closed) return;
 
     const url = `${WS_BASE}/ws`;

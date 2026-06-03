@@ -3,100 +3,96 @@
 ## Prerequisites
 
 - Node.js >= 18
-- Python >= 3.10
+- Python >= 3.10 (only needed for transform node code execution — optional otherwise)
 - pip
 
 ## Quick Install
-
-One command installs everything (creates Python venv, installs all deps):
 
 ```bash
 npm run install:all
 ```
 
+This installs Node.js server and React UI dependencies in one go.
+
 ## Step-by-Step Install
 
 ```bash
-# 1. Create the Python virtual environment
-npm run install:venv
-
-# 2. Install Python dependencies (inside .venv)
-npm run install:python
-
-# 3. Install Node.js server dependencies
+# 1. Install Node.js server dependencies
 npm run install:node
 
-# 4. Install React UI dependencies
+# 2. Install React UI dependencies
 npm run install:react
-```
 
-## Manual venv Activation
-
-```powershell
-python-server\.venv\Scripts\Activate.ps1
+# (Optional) Install Python dependencies if using transform nodes
+cd python-server
+python -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
 ```
 
 ## Environment Variables
 
-```bash
-cp python-server/.env.example python-server/.env
-cp node-server/.env.example node-server/.env
-```
+No `.env` file is required by default. The server runs on port 4000.
 
 | Variable | Default | Description |
 |---|---|---|
-| `FLASK_HOST` | `0.0.0.0` | Flask server bind address |
-| `FLASK_PORT` | `5000` | Flask server port |
-| `FLASK_DEBUG` | `true` | Enable Flask debug mode |
 | `NODE_PORT` | `4000` | Node.js server port |
-| `FLASK_URL` | `http://localhost:5000` | Flask server URL (Node proxies here) |
 
 ## Development
-
-Run all three services concurrently:
 
 ```bash
 npm run dev
 ```
 
+This starts both the Node.js server and React dev server concurrently:
+
+- **Node.js server** on `http://localhost:4000` — all API endpoints + WebSocket
+- **React UI** on `http://localhost:3000` — the flow editor
+
 Or run them individually:
 
 ```bash
-npm run dev:python   # Flask server on :5000 (uses .venv automatically)
 npm run dev:node     # Node server on :4000
 npm run dev:react    # React UI on :3000
+npm run dev:python   # Python server on :5000 (optional, terminal only)
 ```
 
 ## Production Build
 
 ```bash
-npm run build:react   # Build the React UI
-npm start             # Start Python + Node servers (serves the React build)
+npm run build:react   # Build the React UI into react-ui/build/
+npm start             # Start Node server (serves the built React app)
 ```
+
+## Architecture
+
+```
+React UI (:3000) ──HTTP/WS──> Node.js Server (:4000)
+                                   │
+                                   ├── Flow CRUD (JSON file storage)
+                                   ├── Node execution (input, llm, output)
+                                   ├── Transform execution ──subprocess──> Python
+                                   ├── WebSocket flow sync
+                                   └── WebSocket terminal ──subprocess──> Shell
+```
+
+The Python server (:5000) is now optional — it only provides a terminal WebSocket. The Node.js server has its own built-in terminal handler, so Python is only required for transform node code execution.
 
 ## Troubleshooting
 
-### "flask-sock" module not found
+### "Cannot find module" errors
+
+Make sure you've run `npm run install:node` from the root or `npm install` inside `node-server/`.
+
+### Transform node fails
+
+Make sure Python is installed and available as `python` in your PATH. Test it:
 
 ```bash
-cd python-server
-.venv\Scripts\python -m pip install flask-sock
+python --version
 ```
 
 ### WebSocket connection fails
 
-1. Make sure the Flask server is running (`npm run dev:python`)
-2. Check port 5000 isn't in use: `netstat -ano | findstr :5000`
-3. The frontend auto-retries every 3 seconds
-
-### CORS errors
-
-The Flask server has `CORS(app, origins="*")` configured. If you see CORS errors, check the server logs for a 500 error — the CORS headers won't be returned if the request handler itself throws an exception.
-
-### File lock errors (Windows, old JSON file approach)
-
-The old `flow.json` file-based save could fail on Windows with `PermissionError`. The current code uses SQLite which handles concurrent writes properly. If you still have a `flow.json.tmp` artifact, delete it:
-
-```bash
-Remove-Item python-server/flow.json.tmp
-```
+- Make sure the Node.js server is running on port 4000
+- The frontend auto-retries every 3 seconds
+- Check `netstat -ano | findstr :4000` to see if the port is in use

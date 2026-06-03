@@ -1,0 +1,156 @@
+@import "~xterm/css/xterm.css";
+
+/* --- Terminal Panel (fixed overlay at bottom) --- */
+
+.terminal-panel {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 500;
+  background: #0a0a0a;
+  border-top: 1px solid var(--border-default);
+  overflow: hidden;
+  transition: height 0.2s ease;
+  box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.5);
+}
+
+/* --- Resize handle --- */
+
+.terminal-resize-handle {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 4px;
+  cursor: row-resize;
+  z-index: 10;
+  background: transparent;
+  transition: background 0.12s ease;
+}
+
+.terminal-resize-handle:hover,
+.terminal-resize-handle:active {
+  background: var(--accent-green);
+  box-shadow: 0 0 8px var(--accent-green-glow);
+}
+
+/* --- Terminal container --- */
+
+.terminal-container {
+  width: 100%;
+  height: 100%;
+  min-height: 100px;
+  padding: 4px 0 0 0;
+}
+
+.terminal-container .xterm {
+  height: 100%;
+  padding: 4px 8px;
+}
+
+/* Ensure the helper textarea is focusable and captures keystrokes */
+.terminal-container .xterm-helper-textarea {
+  position: absolute !important;
+  left: 0 !important;
+  top: 0 !important;
+  width: 1px !important;
+  height: 1px !important;
+  opacity: 0 !important;
+  z-index: 10 !important;
+  pointer-events: none !important;
+}
+
+.terminal-container .xterm-viewport {
+  scrollbar-width: thin;
+  scrollbar-color: #333 transparent;
+}
+
+.terminal-container .xterm-viewport::-webkit-scrollbar {
+  width: 6px;
+}
+
+.terminal-container .xterm-viewport::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.terminal-container .xterm-viewport::-webkit-scrollbar-thumb {
+  background: #333;
+  border-radius: 3px;
+}
+
+.terminal-container .xterm-viewport::-webkit-scrollbar-thumb:hover {
+  background: #555;
+}
+
+/* --- Reconnect button --- */
+
+.terminal-reconnect-btn {
+  position: absolute;
+  bottom: 8px;
+  right: 8px;
+  z-index: 10;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border-muted);
+  border-radius: 6px;
+  background: rgba(10, 10, 10, 0.8);
+  color: var(--text-dim);
+  font-size: 16px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.12s ease;
+  padding: 0;
+  line-height: 1;
+}
+
+.terminal-reconnect-btn:hover {
+  border-color: var(--accent-green);
+  color: var(--accent-green);
+  box-shadow: 0 0 8px var(--accent-green-glow);
+}
+
+/* --- Terminal Toggle Button --- */
+
+.terminal-toggle-btn {
+  position: fixed;
+  bottom: 12px;
+  right: 12px;
+  z-index: 501;
+  height: 32px;
+  border: 2px solid var(--accent-green);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  color: var(--accent-green-bright);
+  font-size: 12px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  transition: all 0.15s ease;
+  line-height: 1;
+}
+
+.terminal-toggle-btn:hover {
+  background: var(--accent-green);
+  color: #000;
+  box-shadow: 0 0 12px var(--accent-green-glow);
+}
+
+/* --- Connecting overlay --- */
+
+.terminal-connecting {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(10, 10, 10, 0.8);
+  color: var(--text-dim);
+  font-size: 13px;
+  font-family: "JetBrains Mono", "Fira Code", monospace;
+  z-index: 5;
+}

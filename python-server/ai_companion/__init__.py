@@ -1,26 +1,28 @@
-from flask import Flask
-from flask_cors import CORS
-from flask_sock import Sock
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
 import os
-
 load_dotenv()
 
-sock = Sock()
 
+def create_app() -> FastAPI:
+    app = FastAPI(title="AI Companion Python Server", version="1.0.0")
 
-def create_app():
-    app = Flask(__name__)
-    CORS(app, origins=os.getenv("CORS_ORIGINS", "*"))
+    origins = os.getenv("CORS_ORIGINS", "*")
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins.split(",") if origins != "*" else ["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
-    sock.init_app(app)
+    from ai_companion.routes import router, register_websocket_routes
+    app.include_router(router, prefix="/api")
+    register_websocket_routes(app)
 
-    from ai_companion.routes import ai_bp, register_ws
-    app.register_blueprint(ai_bp, url_prefix="/api")
-    register_ws(sock)
-
-    @app.route("/health")
+    @app.get("/health")
     def health():
-        return {"status": "ok", "service": "ai-companion"}
+        return {"status": "ok", "service": "ai-companion-python"}
 
     return app
