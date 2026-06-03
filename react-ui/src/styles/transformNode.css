@@ -28,7 +28,7 @@
   margin-bottom: 6px;
 }
 
-/* Expand button (for description, code) */
+/* Expand button */
 .node-feature-expand-btn {
   width: 20px;
   height: 20px;
@@ -201,4 +201,3 @@
 .node-feature-code-preview:hover {
   border-color: var(--accent-purple);
 }
-

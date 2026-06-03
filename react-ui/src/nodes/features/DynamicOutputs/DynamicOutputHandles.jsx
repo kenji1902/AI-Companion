@@ -2,40 +2,25 @@ import React from "react";
 import { Handle, Position } from "reactflow";
 
 const OUT_PREFIX = "out-";
-const DEFAULT_HANDLE_TOP = 337;
-const DEFAULT_HANDLE_GAP = 31;
 
 /**
  * Renders:
  *   - Dynamic Handle elements for each output
  *   - The "Outputs" section UI with add/remove/edit rows
  *
- * @param {number} handleTop - Top position of the first handle (default 337)
- * @param {number} handleGap - Vertical gap between handles (default 31)
+ * Handles are rendered inside each row so they auto-align
+ * with the row's vertical position — no manual handleTop/gap calculation needed.
  */
 export function DynamicOutputHandles({
   outputs,
   addOutput,
   removeOutput,
   updateOutput,
-  handleTop = DEFAULT_HANDLE_TOP,
-  handleGap = DEFAULT_HANDLE_GAP,
   accentColor = "purple",
 }) {
   return (
     <>
-      {/* Dynamic output handles */}
-      {outputs.map((v, i) => (
-        <Handle
-          key={v.name}
-          type="source"
-          position={Position.Right}
-          id={`${OUT_PREFIX}${v.name}`}
-          style={{ top: handleTop + i * handleGap }}
-        />
-      ))}
-
-      {/* Outputs section UI */}
+      {/* Outputs section UI with inline handles */}
       <div className="node-feature-section">
         <div className="node-feature-section-header">
           <span>Outputs</span>
@@ -51,7 +36,12 @@ export function DynamicOutputHandles({
           <div className="node-feature-empty-hint">No output variables</div>
         )}
         {outputs.map((v, i) => (
-          <div key={i} className="node-feature-variable-row">
+          <div key={v.name} className="node-feature-variable-row node-feature-row-with-handle">
+            <Handle
+              type="source"
+              position={Position.Right}
+              id={`${OUT_PREFIX}${v.name}`}
+            />
             <input
               className="node-feature-var-input"
               placeholder="name"

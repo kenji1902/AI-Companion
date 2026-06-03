@@ -10,20 +10,54 @@ import { useCodeEditor } from "./features/CodeEditor/useCodeEditor";
 import { CodeEditorPreview } from "./features/CodeEditor/CodeEditorPreview";
 import { DescriptionSection } from "./features/Description/DescriptionSection";
 import { HeaderSection } from "./features/Header/HeaderSection";
-import { useDynamicHandleTop } from "./features/sectionMetrics";
+import { executeNodeStream } from "../services/api";
+
+export const executor = {
+  buildConfig(node) {
+    const data = node.data || {};
+    const variables = data.variables || [];
+    const outputs = data.outputs || [];
+
+    const inputs = {};
+    for (const v of variables) {
+      inputs[v.name] = { type: "any", default: v.value || "" };
+    }
+
+    const outputMap = {};
+    for (const o of outputs) {
+      outputMap[o.name] = { type: "any" };
+    }
+
+    return {
+      inputs,
+      outputs: outputMap,
+      code: data.code || "",
+    };
+  },
+  execute(nodeId, nodeType, nodeLabel, inputs, config, onStdout) {
+    return new Promise((resolve, reject) => {
+      const stream = executeNodeStream(nodeId, nodeType, nodeLabel, inputs, config);
+
+      stream.onStdout((line) => {
+        onStdout?.(line);
+      });
+
+      stream.onResult((result) => {
+        resolve(result);
+      });
+
+      stream.onError((err) => {
+        reject(err);
+      });
+    });
+  },
+};
 
 export default function TransformNode({ data, selected }) {
   const { label, description, executing, openLabelModal, openDescModal } = useNodeMeta(data);
   const inputs = useVariableInputs(data);
   const outputs = useDynamicOutputs(data);
   const code = useCodeEditor(data);
-
-  // Dynamically measure where the variable inputs section ends,
-  // so output handles align with the output rows below it
-  const { measureRef, handleTop } = useDynamicHandleTop({
-    rowCount: outputs.outputs.length,
-    dependency: inputs.variables.length,
-  });
 
   return (
     <div className={`custom-node transform-node ${selected ? "selected" : ""} ${executing ? "executing" : ""}`}>
@@ -40,10 +74,8 @@ export default function TransformNode({ data, selected }) {
 
       <div className="node-body node-feature-body">
         <DescriptionSection description={description} onEdit={openDescModal} />
-        <div ref={measureRef}>
-          <VariableInputHandles {...inputs} />
-        </div>
-        <DynamicOutputHandles {...outputs} handleTop={handleTop} handleGap={31} />
+        <VariableInputHandles {...inputs} />
+        <DynamicOutputHandles {...outputs} />
         <CodeEditorPreview code={code.code} onOpen={code.openEditor} />
           </div>
     </div>

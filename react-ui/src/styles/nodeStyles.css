@@ -256,6 +256,29 @@
   box-shadow: 0 0 20px var(--accent-purple);
 }
 
+/* ─── Handles inside feature rows ───
+   Position relative to the row, not the node wrapper.
+   Used by VariableInputHandles and DynamicOutputHandles (generic, any node type). */
+.node-feature-row-with-handle {
+  position: relative;
+}
+
+.node-feature-row-with-handle .react-flow__handle {
+  top: 50% !important;
+  transform: translateY(-50%) !important;
+  position: absolute !important;
+}
+
+.node-feature-row-with-handle .react-flow__handle-left {
+  left: -23px !important;
+  right: auto !important;
+}
+
+.node-feature-row-with-handle .react-flow__handle-right {
+  right: -23px !important;
+  left: auto !important;
+}
+
 /* ─── Play Button inside node header ─── */
 
 .play-button {

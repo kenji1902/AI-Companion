@@ -9,12 +9,14 @@
  *   3. Execute each node (starting from the farthest upstream)
  *   4. Use resolved outputs as inputs for downstream nodes
  *   5. Return all results
+ *
+ * Execution is delegated to each node's executor plugin,
+ * eliminating type-checking switches. See src/nodes/index.js executors.
  */
 
-import { executeNode, executeNodeStream } from "./api";
+import { executors } from "../nodes";
 
 const VAR_PREFIX = "var-";
-
 /**
  * Run the pipeline starting from `startNodeId`.
  * Calls callbacks as execution progresses so the UI can show results live.
@@ -39,43 +41,35 @@ export async function runFromNode(startNodeId, nodes, edges, callbacks = {}) {
     const node = nodes.find((n) => n.id === nodeId);
     if (!node) continue;
 
+    const nodeType = node.type;
+    const nodeLabel = node.data?.label || nodeType;
+    const executor = executors[nodeType];
+
     // Notify that this node is starting
     onNodeStart?.(nodeId);
 
     // Resolve inputs from upstream results
     const resolvedInputs = resolveInputs(nodeId, graph, results);
 
-    // Build config from the node's data (ReactFlow format)
-    const config = buildConfig(node);
+    // Build config using the node's executor plugin
+    const config = executor?.buildConfig?.(node) || {};
 
-    // Execute on backend — use streaming for transform nodes
+    // Execute using the node's executor plugin
     try {
-      if (node.type === "transformNode") {
-        const backendResult = await executeNodeStreaming(
-          nodeId,
-          node.type,
-          node.data?.label || node.type,
-          resolvedInputs,
-          config,
-          onNodeStdout ? (line) => onNodeStdout(nodeId, line) : null,
-        );
-        results[nodeId] = backendResult;
-        onNodeResult?.(backendResult);
-      } else {
-        const backendResult = await executeNode(
-          nodeId,
-          node.type,
-          node.data?.label || node.type,
-          resolvedInputs,
-          config,
-        );
-        results[nodeId] = backendResult;
-        onNodeResult?.(backendResult);
-      }
+      const backendResult = await executor?.execute?.(
+        nodeId,
+        nodeType,
+        nodeLabel,
+        resolvedInputs,
+        config,
+        onNodeStdout ? (line) => onNodeStdout(nodeId, line) : null,
+      );
+      results[nodeId] = backendResult;
+      onNodeResult?.(backendResult);
     } catch (err) {
       const errorResult = {
         node_id: nodeId,
-        node_type: node.type,
+        node_type: nodeType,
         outputs: {},
         execution_log: {},
         error: err.message,
@@ -90,30 +84,6 @@ export async function runFromNode(startNodeId, nodes, edges, callbacks = {}) {
 
   return executionOrder;
 }
-
-/**
- * Execute a node using the streaming SSE endpoint for real-time stdout.
- * Returns a promise that resolves with the final result.
- */
-function executeNodeStreaming(nodeId, nodeType, nodeLabel, inputs, config, onStdout) {
-  return new Promise((resolve, reject) => {
-    const stream = executeNodeStream(nodeId, nodeType, nodeLabel, inputs, config);
-
-    stream.onStdout((line) => {
-      // Send just the raw line (no accumulation) — frontend appends
-      onStdout?.(line);
-    });
-
-    stream.onResult((result) => {
-      resolve(result);
-    });
-
-    stream.onError((err) => {
-      reject(err);
-    });
-  });
-}
-
 /**
  * Build a graph adjacency from nodes and edges.
  */
@@ -150,7 +120,6 @@ function topologicalSort(startNodeId, graph) {
   function collectUpstream(nodeId) {
     if (visited.has(nodeId)) return;
     visited.add(nodeId);
-
     const entry = graph[nodeId];
     if (!entry) return;
 
@@ -167,14 +136,12 @@ function topologicalSort(startNodeId, graph) {
 
   return order;
 }
-
 /**
  * Resolve input values for a node from upstream execution results.
  */
 function resolveInputs(nodeId, graph, results) {
   const entry = graph[nodeId];
   if (!entry) return {};
-
   const inputs = {};
 
   for (const edge of entry.upstream) {
@@ -197,36 +164,3 @@ function resolveInputs(nodeId, graph, results) {
   return inputs;
 }
 
-/**
- * Build config object from a ReactFlow node's data for the backend.
- */
-function buildConfig(node) {
-  const data = node.data || {};
-  const config = {};
-
-  if (node.type === "transformNode") {
-    // Convert variables array to inputs object
-    const variables = data.variables || [];
-    const inputs = {};
-    for (const v of variables) {
-      inputs[v.name] = { type: "any", default: v.value || "" };
-    }
-    config.inputs = inputs;
-
-    // Convert outputs array
-    const outputs = data.outputs || [];
-    const outputMap = {};
-    for (const o of outputs) {
-      outputMap[o.name] = { type: "any" };
-    }
-    config.outputs = outputMap;
-
-    config.code = data.code || "";
-  }
-
-  if (node.type === "inputNode") {
-    config.description = data.description || "";
-  }
-
-  return config;
-}
