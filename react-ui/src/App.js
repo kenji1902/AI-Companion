@@ -42,8 +42,17 @@ function Flow() {
     useFlowPersistence({ nodesRef, edgesRef }, setNodes, setEdges);
 
   // --- Execution (play button, results, visualizer) ---
-  const { execResults, currentlyExecutingId, isExecuting, showResults, setShowResults, handlePlay } =
-    useFlowExecution(nodesRef, edgesRef);
+  const {
+    execResults,
+    currentlyExecutingId,
+    isExecuting,
+    showResults,
+    setShowResults,
+    handlePlay,
+    skipMap,
+    setNodeSkip,
+    getCachedResult,
+  } = useFlowExecution(nodesRef, edgesRef);
 
   // --- Event handlers ---
 
@@ -125,6 +134,9 @@ function Flow() {
       running: isExecuting,
       executing: currentlyExecutingId === n.id,
       isExecuting,
+      skip: skipMap[n.id] || false,
+      onToggleSkip: (nodeId) => setNodeSkip(nodeId, !skipMap[nodeId]),
+      getCachedResult,
     },
   }));
 
@@ -184,6 +196,15 @@ function Flow() {
         onClose={() => setShowResults(false)}
         onOpen={() => setShowResults(true)}
         isExecuting={isExecuting}
+        onViewOutput={({ node_id, node_label, key, value }) => {
+          setModal({
+            title: `Cached Output: ${node_label} / ${key}`,
+            value: typeof value === "object" ? JSON.stringify(value, null, 2) : String(value),
+            language: "json",
+            readOnly: true,
+            onChange: () => {},
+          });
+        }}
       />
       {modal &&
         createPortal(
@@ -192,13 +213,14 @@ function Flow() {
             value={modal.value}
             onChange={(val) => {
               modal.onChange(val);
-              triggerSave();
+              if (!modal.readOnly) triggerSave();
             }}
             onClose={() => {
               saveImmediately();
               setModal(null);
             }}
             language={modal.language}
+            readOnly={modal.readOnly}
           />,
           document.body
         )}

@@ -1,4 +1,4 @@
-/* ─── Kurzgesagt-style node: bold, flat, vivid ─── */
+/* -- Kurzgesagt-style node: bold, flat, vivid -- */
 
 .custom-node {
   padding: 0;
@@ -64,7 +64,7 @@
   font-weight: 500;
 }
 
-/* ─── Description row (shared across all nodes) ─── */
+/* -- Description row (shared across all nodes) -- */
 .node-desc-row {
   display: flex;
   align-items: flex-start;
@@ -117,7 +117,7 @@
   background: var(--bg-hover);
 }
 
-/* ─── Vivid node type colors ─── */
+/* -- Vivid node type colors -- */
 
 /* Input */
 .input-node {
@@ -183,7 +183,7 @@
 .transform-node {
   border-color: var(--accent-purple);
   background: var(--accent-purple-bg);
-  min-width: 380px !important; /* override default node width for transform nodes */
+  min-width: 380px !important;
 }
 
 .transform-node:hover {
@@ -200,7 +200,7 @@
   color: #ffffff;
 }
 
-/* ─── Handles — big, bold, never move, just glow ─── */
+/* -- Handles -- */
 .react-flow__handle {
   width: 14px !important;
   height: 14px !important;
@@ -256,9 +256,7 @@
   box-shadow: 0 0 20px var(--accent-purple);
 }
 
-/* ─── Handles inside feature rows ───
-   Position relative to the row, not the node wrapper.
-   Used by VariableInputHandles and DynamicOutputHandles (generic, any node type). */
+/* Handles inside feature rows (inline in VariableInputHandles / DynamicOutputHandles) */
 .node-feature-row-with-handle {
   position: relative;
 }
@@ -279,7 +277,48 @@
   left: auto !important;
 }
 
-/* ─── Play Button inside node header ─── */
+/* -- Header action buttons (skip, play) -- */
+
+.node-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+/* -- Skip toggle button in node header -- */
+
+.skip-toggle-btn {
+  width: 26px;
+  height: 26px;
+  border: 2px solid var(--border-muted);
+  border-radius: 6px;
+  background: var(--bg-hover);
+  color: var(--text-dim);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: all 0.12s ease;
+  padding: 0;
+  line-height: 1;
+}
+
+.skip-toggle-btn:hover {
+  color: var(--accent-amber);
+  border-color: var(--accent-amber);
+  background: rgba(255, 159, 10, 0.1);
+}
+
+.skip-toggle-btn-active {
+  color: var(--accent-amber);
+  border-color: var(--accent-amber);
+  background: rgba(255, 159, 10, 0.15);
+}
+
+/* -- Play Button inside node header -- */
 
 .play-button {
   width: 26px;
@@ -293,7 +332,6 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  margin-left: auto;
   flex-shrink: 0;
   transition: all 0.12s ease;
   padding: 0;
@@ -321,7 +359,7 @@
   to { transform: rotate(360deg); }
 }
 
-/* ─── Node executing glow animation ─── */
+/* -- Node executing glow animation -- */
 
 .custom-node.executing {
   animation: node-loading 1s linear infinite;

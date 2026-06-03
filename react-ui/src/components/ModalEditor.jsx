@@ -56,9 +56,10 @@ export default function ModalEditor({
   onChange,
   onClose,
   language = "text",
+  readOnly = false,
 }) {
   const editorRef = useRef(null);
-  const isCode = language !== "text";
+  const isCode = language !== "text" && !readOnly;
 
   // Local state for the editor value so keystrokes don't get reverted
   const [localValue, setLocalValue] = useState(value);
@@ -193,7 +194,7 @@ export default function ModalEditor({
                 wordWrap: "on",
                 padding: { top: 16, bottom: 16 },
                 bracketPairColorization: { enabled: true },
-                matchBrackets: "always",
+                                matchBrackets: "always",
                 autoClosingBrackets: "always",
                 autoClosingQuotes: "always",
                 formatOnPaste: true,
@@ -201,6 +202,8 @@ export default function ModalEditor({
                 cursorBlinking: "smooth",
                 cursorSmoothCaretAnimation: "on",
                 guides: { indentation: true, bracketPairs: true },
+                readOnly: readOnly,
+                domReadOnly: readOnly,
               }}
             />
           </div>
