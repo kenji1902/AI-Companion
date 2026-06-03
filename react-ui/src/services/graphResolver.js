@@ -12,6 +12,9 @@
  *
  * Execution is delegated to each node's executor plugin,
  * eliminating type-checking switches. See src/nodes/index.js executors.
+ *
+ * Caching: If a node is skipped (via skipMap), its cached result from the
+ * previous run is used instead of executing it on the backend.
  */
 
 import { executors } from "../nodes";
@@ -24,19 +27,16 @@ const VAR_PREFIX = "var-";
  * @param {string} startNodeId
  * @param {object[]} nodes - ReactFlow nodes
  * @param {object[]} edges - ReactFlow edges
- * @param {object} callbacks
- * @param {function} [callbacks.onNodeStart] - called with nodeId when a node starts
- * @param {function} [callbacks.onNodeResult] - called with result object after each node completes
- * @param {function} [callbacks.onNodeStdout] - called with (nodeId, line) for real-time stdout
- * @returns {Promise<string[]>} executionOrder — the order nodes were executed in
+ * @param {object} [options] - { cache, skipMap }
+ * @param {object} [callbacks]
+ * @returns {Promise<string[]>} executionOrder
  */
-export async function runFromNode(startNodeId, nodes, edges, callbacks = {}) {
+export async function runFromNode(startNodeId, nodes, edges, options = {}, callbacks = {}) {
+  const { cache = {}, skipMap = {} } = options;
   const { onNodeStart, onNodeResult, onNodeStdout } = callbacks;
   const graph = buildGraph(nodes, edges);
   const executionOrder = topologicalSort(startNodeId, graph);
-
   const results = {};
-
   for (const nodeId of executionOrder) {
     const node = nodes.find((n) => n.id === nodeId);
     if (!node) continue;
@@ -48,8 +48,17 @@ export async function runFromNode(startNodeId, nodes, edges, callbacks = {}) {
     // Notify that this node is starting
     onNodeStart?.(nodeId);
 
-    // Resolve inputs from upstream results
+    // Resolve inputs from upstream results (or cache for skipped upstream nodes)
     const resolvedInputs = resolveInputs(nodeId, graph, results);
+
+    // Check if this node should be skipped (use cached result)
+    if (skipMap[nodeId] && cache[nodeId]) {
+      const cachedResult = cache[nodeId];
+      const skipResult = { ...cachedResult, _skipped: true };
+      results[nodeId] = skipResult;
+      onNodeResult?.(skipResult);
+      continue;
+    }
 
     // Build config using the node's executor plugin
     const config = executor?.buildConfig?.(node) || {};
@@ -120,11 +129,11 @@ function topologicalSort(startNodeId, graph) {
   function collectUpstream(nodeId) {
     if (visited.has(nodeId)) return;
     visited.add(nodeId);
-    const entry = graph[nodeId];
+  const entry = graph[nodeId];
     if (!entry) return;
 
     // First visit all upstream nodes (dependencies)
-    for (const edge of entry.upstream) {
+  for (const edge of entry.upstream) {
       collectUpstream(edge.source);
     }
 
