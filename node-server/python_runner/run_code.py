@@ -4,6 +4,7 @@ Called as a subprocess by the Node.js server.
 
 Protocol:
   - Each captured stdout line is printed as: __STDOUT__:<line>
+  - Each intermediate output change is printed as: __OUTPUT__:{...}
   - The final result JSON is printed as: __RESULT__:{...}
   - Errors go to stderr as usual
 
@@ -18,6 +19,7 @@ Receives JSON via stdin:
 import sys
 import json
 import os
+import traceback
 
 # File descriptor for the real stdout (fd 1) — used for marker output
 # to bypass our custom stdout wrapper and avoid recursion.
@@ -52,6 +54,7 @@ def main():
     inputs = payload.get("inputs", {})
     var_defs = payload.get("var_defs", {})
     output_defs = payload.get("output_defs", {})
+    output_names = list(output_defs.keys())
 
     # Merge inputs with defaults
     local_scope = dict(inputs)
@@ -62,24 +65,50 @@ def main():
     old_stdout = sys.stdout
     sys.stdout = StreamOut()
 
-    exec_globals = {"__builtins__": __builtins__}
-    exec_locals = local_scope.copy()
     error = None
 
+    # Track last seen output values to detect changes
+    last_outputs = {}
+
+    def emit_if_changed():
+        """Check outputs and emit __OUTPUT__ if any changed."""
+        outputs = {}
+        changed = False
+        for name in output_names:
+            val = local_scope.get(name, local_scope.get("result", None))
+            outputs[f"out-{name}"] = val
+            prev = last_outputs.get(name)
+            if val != prev:
+                changed = True
+                last_outputs[name] = val
+        if changed and output_names:
+            _emit_marker("__OUTPUT__", json.dumps({"outputs": outputs}))
+
     try:
-        exec(code, exec_globals, exec_locals)
+        # Use sys.settrace to check outputs after each line of code
+        def trace_calls(frame, event, arg):
+            if event == 'line':
+                # Check outputs after each executed line
+                emit_if_changed()
+            return trace_calls
+
+        sys.settrace(trace_calls)
+        exec(code, {"__builtins__": __builtins__}, local_scope)
+        # Final check after execution completes
+        emit_if_changed()
     except Exception as e:
-        error = str(e)
+        error = str(e) + "\n" + traceback.format_exc()
     finally:
+        sys.settrace(None)
         sys.stdout = old_stdout
 
     outputs = {}
-    for out_name in output_defs:
-        val = exec_locals.get(out_name, exec_locals.get("result", None))
-        outputs[f"out-{out_name}"] = val
+    for name in output_names:
+        val = local_scope.get(name, local_scope.get("result", None))
+        outputs[f"out-{name}"] = val
 
-    if not output_defs:
-        outputs["result"] = exec_locals.get("result", None)
+    if not output_names:
+        outputs["result"] = local_scope.get("result", None)
 
     result = {
         "outputs": outputs,

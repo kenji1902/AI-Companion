@@ -25,7 +25,13 @@
 const FLOW_VERSION = "1.0";
 
 function serializeNodeConfig(node) {
-  const { label, description, variables, outputs, code, onUpdate, openModal, ...rest } = node.data || {};
+  const {
+    label, description, variables, outputs, code,
+    onUpdate, openModal,
+    nodeId, running, executing, isExecuting, skip,
+    onPlay, hasReactiveUpstream, onToggleSkip, getCachedResult,
+    ...rest
+  } = node.data || {};
 
   const config = { ...rest };
 
@@ -35,11 +41,30 @@ function serializeNodeConfig(node) {
       acc[v.name] = { type: "any", default: v.value };
       return acc;
     }, {});
-    config.outputs = (outputs || []).reduce((acc, v) => {
-      acc[v.name] = { type: "any" };
+        config.outputs = (outputs || []).reduce((acc, v) => {
+      acc[v.name] = { type: "any", reactive: v.reactive || false };
       return acc;
     }, {});
     config.code = code || "";
+  }
+
+  // Remove any React runtime props that might have ended up in config
+  const runtimeProps = ['nodeId', 'running', 'executing', 'isExecuting', 'skip',
+    'onUpdate', 'openModal', 'onPlay', 'hasReactiveUpstream', 'onToggleSkip',
+    'getCachedResult', 'label', 'description'];
+  for (const prop of runtimeProps) {
+    delete config[prop];
+  }
+
+  // Also clean up any accidental leftover from rest that shouldn't be in config
+  // (only keep inputs, outputs, code for transform nodes)
+  if (node.type === "transformNode") {
+    const allowed = new Set(['inputs', 'outputs', 'code']);
+    for (const key of Object.keys(config)) {
+      if (!allowed.has(key)) {
+        delete config[key];
+      }
+    }
   }
 
   return config;
@@ -83,14 +108,11 @@ function deserializeNodeConfig(nodeType, config) {
     }));
     // Convert outputs object back to outputs array
     const outputs = config?.outputs || {};
-    base.outputs = Object.keys(outputs).map((name) => ({
+        base.outputs = Object.keys(outputs).map((name) => ({
       name,
+      reactive: outputs[name]?.reactive || false,
     }));
     base.code = config?.code || "";
-    // Remove from rest
-    delete config.inputs;
-    delete config.outputs;
-    delete config.code;
   }
 
   return base;

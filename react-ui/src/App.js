@@ -52,6 +52,7 @@ function Flow() {
     showResults,
     setShowResults,
     handlePlay,
+    handleReactivePlay,
     skipMap,
     setNodeSkip,
     getCachedResult,
@@ -137,7 +138,18 @@ function Flow() {
         triggerSave();
       },
       openModal: (m) => setModal(m),
-      onPlay: handlePlay,
+      onPlay: (nodeId) => {
+        // Always use reactive execution — it handles both:
+        //   - Single node execution (resolves upstream inputs from cache)
+        //   - Cascading to downstream if reactive outputs change
+        handleReactivePlay(nodeId);
+      },
+      hasReactiveUpstream: edgesRef.current.some((e) => {
+        if (e.target !== n.id) return false;
+        const srcNode = nodesRef.current.find((nd) => nd.id === e.source);
+        const srcOutputs = srcNode?.data?.outputs || [];
+        return srcOutputs.some((o) => o.reactive);
+      }),
       running: isExecuting,
       executing: currentlyExecutingId === n.id,
       isExecuting,

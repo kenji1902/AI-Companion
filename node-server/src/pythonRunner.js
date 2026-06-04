@@ -15,13 +15,14 @@ const path = require("path");
  * @param {object} callbacks
  * @param {function} callbacks.onLine   - Called with each raw line from stdout (no parsing)
  * @param {function} callbacks.onStdout - Called with each __STDOUT__: line content (parsed)
+ * @param {function} callbacks.onOutput - Called with each __OUTPUT__: JSON data (intermediate outputs)
  * @param {function} callbacks.onResult - Called with parsed __RESULT__: JSON data
  * @param {function} callbacks.onError  - Called on process error or missing result
  * @param {number}  [timeoutMs=30000]   - Kill process after this many ms
  * @returns {{ kill: function }} - Control object to kill the process
  */
 function runPython(scriptName, payload, callbacks, timeoutMs = 30000) {
-  const { onLine, onStdout, onResult, onError } = callbacks;
+  const { onLine, onStdout, onOutput, onResult, onError } = callbacks;
   const scriptPath = path.join(__dirname, "..", "python_runner", scriptName);
   const python = process.platform === "win32" ? "python" : "python3";
   const child = spawn(python, [scriptPath], { stdio: ["pipe", "pipe", "pipe"] });
@@ -35,7 +36,13 @@ function runPython(scriptName, payload, callbacks, timeoutMs = 30000) {
   rl.on("line", (line) => {
     onLine?.(line);
 
-    if (line.startsWith("__STDOUT__:")) {
+    if (line.startsWith("__OUTPUT__:")) {
+      try {
+        onOutput?.(JSON.parse(line.slice(11)));
+      } catch (e) {
+        // Skip unparseable output markers
+      }
+    } else if (line.startsWith("__STDOUT__:")) {
       onStdout?.(line.slice(11));
     } else if (line.startsWith("__RESULT__:")) {
       hasResult = true;
@@ -96,3 +103,4 @@ function runPython(scriptName, payload, callbacks, timeoutMs = 30000) {
 }
 
 module.exports = { runPython };
+

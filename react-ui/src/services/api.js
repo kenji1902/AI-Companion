@@ -167,7 +167,7 @@ export function connectFlowWS(onFlow) {
     };
   }
 
-  connect();
+    connect();
 
   return {
     close: () => {
@@ -175,5 +175,80 @@ export function connectFlowWS(onFlow) {
       clearTimeout(reconnectTimer);
       ws?.close();
     },
+  };
+}
+
+/**
+ * Execute a node reactively — runs the node and cascades to downstream
+ * nodes when reactive (λ) outputs change. Streams results via SSE.
+ *
+ * Returns { onStdout, onResult, onError, onDone, close }.
+ * `onResult` is called for EACH node in the cascade as it completes.
+ * `onDone` is called when the SSE stream ends.
+ */
+export function reactiveExecute(nodeId, flowId = "flow-main") {
+  const callbacks = { onStdout: () => {}, onResult: () => {}, onError: () => {}, onDone: () => {} };
+  let aborted = false;
+
+  const run = async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/node/reactive-execute`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ node_id: nodeId, flow_id: flowId }),
+      });
+
+      if (!res.ok) {
+        callbacks.onError(new Error(`Reactive execute failed: ${res.status}`));
+        callbacks.onDone();
+        return;
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (!aborted) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+
+        for (const line of lines) {
+          if (line.startsWith("data: ")) {
+            try {
+              const msg = JSON.parse(line.slice(6));
+                            if (msg.type === "stdout") {
+                callbacks.onStdout(msg.line, msg.node_id || nodeId);
+              } else if (msg.type === "result") {
+                callbacks.onResult(msg.data);
+              }
+            } catch (e) {
+              // skip unparseable
+            }
+          }
+        }
+      }
+
+      // Stream ended normally
+      callbacks.onDone();
+    } catch (err) {
+      if (!aborted) {
+        callbacks.onError(err);
+        callbacks.onDone();
+      }
+    }
+  };
+
+  run();
+
+  return {
+    onStdout: (cb) => { callbacks.onStdout = cb; },
+    onResult: (cb) => { callbacks.onResult = cb; },
+    onError: (cb) => { callbacks.onError = cb; },
+    onDone: (cb) => { callbacks.onDone = cb; },
+    close: () => { aborted = true; },
   };
 }

@@ -21,7 +21,7 @@ const TransformNodeExecutor = {
    * Execute transform code with real-time streaming.
    */
   _executeStream(inputs, config, callbacks) {
-    const { onStdout, onResult, onError } = callbacks;
+    const { onStdout, onOutput, onResult, onError } = callbacks;
     const code = config.code || "";
     const varDefs = config.inputs || {};
     const outputDefs = config.outputs || {};
@@ -30,6 +30,7 @@ const TransformNodeExecutor = {
 
     runPython("run_code.py", payload, {
       onStdout,
+      onOutput,
       onResult(data) {
           onResult?.({
           outputs: data.outputs || {},

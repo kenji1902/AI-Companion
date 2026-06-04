@@ -420,3 +420,14 @@
   75% { border-style: dashed; border-color: var(--accent-purple-bright); box-shadow: 0 0 20px var(--accent-purple-glow); }
   100% { border-style: solid; border-color: var(--accent-purple); box-shadow: 0 0 8px var(--accent-purple-glow); }
 }
+
+/* Reactive play button styling — applied to the play button when node has λ outputs */
+.play-button.play-button-reactive {
+  background: rgba(250, 204, 21, 0.1);
+  color: #facc15;
+}
+
+.play-button.play-button-reactive:hover:not(:disabled) {
+  background: #facc15;
+  color: #000;
+}

@@ -5,6 +5,7 @@ const { WebSocketServer } = require("ws");
 const http = require("http");
 const { handleTerminal } = require("./src/terminal");
 const { addClient, removeClient } = require("./src/wsClients");
+const { reactiveEngine } = require("./src/reactiveEngine");
 
 dotenv.config();
 
@@ -71,6 +72,9 @@ server.on("upgrade", (request, socket, head) => {
 });
 
 server.listen(PORT, () => {
+  // Initialize reactive engine with saved outputs
+  reactiveEngine.initFromFlow("flow-main");
+
   console.log(`Node server running on port ${PORT}`);
   console.log(`Flow APIs at http://localhost:${PORT}/api/flow`);
   console.log(`Node execution at http://localhost:${PORT}/api/node`);

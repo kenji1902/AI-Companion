@@ -7,6 +7,8 @@ const OUT_PREFIX = "out-";
  * Renders:
  *   - Dynamic Handle elements for each output
  *   - The "Outputs" section UI with add/remove/edit rows
+ *   - A reactive (λ) toggle button next to each output to mark it as a
+ *     trigger output — when its value changes, downstream nodes re-execute.
  *
  * Handles are rendered inside each row so they auto-align
  * with the row's vertical position — no manual handleTop/gap calculation needed.
@@ -50,6 +52,13 @@ export function DynamicOutputHandles({
             />
             <div className="node-feature-output-tag">output</div>
             <button
+              className={`node-feature-trigger-btn ${v.reactive ? "active" : ""}`}
+              onClick={() => updateOutput(i, "reactive", !v.reactive)}
+              title={v.reactive ? "Trigger mode: on (value changes re-execute downstream)" : "Trigger mode: off"}
+            >
+              λ
+            </button>
+            <button
               className="node-feature-remove-btn"
               onClick={() => removeOutput(i)}
               title="Remove output"
@@ -64,3 +73,4 @@ export function DynamicOutputHandles({
 }
 
 export { OUT_PREFIX };
+
