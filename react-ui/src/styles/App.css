@@ -36,11 +36,23 @@
   --accent-amber-bg: #2a2010;
   --accent-amber-glow: rgba(255, 159, 10, 0.25);
 
-  /* Accent — purple (Transform) */
+    /* Accent — purple (Transform) */
   --accent-purple: #bf5af2;
   --accent-purple-bright: #d08afe;
   --accent-purple-bg: #1f1430;
   --accent-purple-glow: rgba(191, 90, 242, 0.25);
+
+  /* Accent — pink (Splitter) */
+  --accent-pink: #ff375f;
+  --accent-pink-bright: #ff6b8a;
+  --accent-pink-bg: #2a1018;
+  --accent-pink-glow: rgba(255, 55, 95, 0.25);
+
+  /* Accent — cyan (Join) */
+  --accent-cyan: #64d2ff;
+  --accent-cyan-bright: #8de0ff;
+  --accent-cyan-bg: #0a1a24;
+  --accent-cyan-glow: rgba(100, 210, 255, 0.25);
 
   /* Logo */
   --logo-bg: #5e5ce6;

@@ -14,6 +14,8 @@ function refreshEdgeColors() {
   EDGE_COLORS.llmNode = cssVar("--accent-indigo");
   EDGE_COLORS.outputNode = cssVar("--accent-amber");
   EDGE_COLORS.transformNode = cssVar("--accent-purple");
+  EDGE_COLORS.splitterNode = cssVar("--accent-pink");
+  EDGE_COLORS.joinNode = cssVar("--accent-cyan");
 }
 
 refreshEdgeColors();

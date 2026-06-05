@@ -1,18 +1,22 @@
 import React from "react";
 import "../styles/Sidebar.css";
-import { ArrowUpFromDot, Bot, ArrowLeftRight, ArrowDownToDot } from "lucide-react";
+import { ArrowUpFromDot, Bot, ArrowLeftRight, ArrowDownToDot, GitFork, GitMerge } from "lucide-react";
 
 const ICON_MAP = {
   inputNode: ArrowUpFromDot,
   llmNode: Bot,
   transformNode: ArrowLeftRight,
   outputNode: ArrowDownToDot,
+  splitterNode: GitFork,
+  joinNode: GitMerge,
 };
 
 const nodeTypesList = [
   { type: "inputNode", label: "Input", iconClass: "input-icon", desc: "Entry point" },
   { type: "llmNode", label: "LLM", iconClass: "llm-icon", desc: "Language model" },
   { type: "transformNode", label: "Transform", iconClass: "transform-icon", desc: "Process data" },
+  { type: "splitterNode", label: "Splitter", iconClass: "splitter-icon", desc: "Fan-out to parallel branches" },
+  { type: "joinNode", label: "Join", iconClass: "join-icon", desc: "Merge parallel results" },
   { type: "outputNode", label: "Output", iconClass: "output-icon", desc: "Result" },
 ];
 

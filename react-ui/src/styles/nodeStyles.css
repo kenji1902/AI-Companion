@@ -200,6 +200,89 @@
   color: #ffffff;
 }
 
+/* Splitter */
+.splitter-node {
+  border-color: var(--accent-pink);
+  background: var(--accent-pink-bg);
+}
+
+.splitter-node:hover {
+  border-color: var(--accent-pink-bright);
+}
+
+.splitter-node.selected {
+  border-color: var(--accent-pink);
+  box-shadow: 0 0 24px var(--accent-pink-glow);
+}
+
+.splitter-node .node-header-icon {
+  background: var(--accent-pink);
+  color: #000000;
+}
+
+.splitter-node .react-flow__handle {
+  border-color: var(--accent-pink) !important;
+  background: var(--accent-pink) !important;
+}
+
+.splitter-node .react-flow__handle-connecting {
+  box-shadow: 0 0 20px var(--accent-pink);
+}
+
+.splitter-node.executing {
+  animation: node-loading-pink 1s linear infinite;
+}
+
+@keyframes node-loading-pink {
+  0% { border-style: solid; border-color: var(--accent-pink); box-shadow: 0 0 8px var(--accent-pink-glow); }
+  25% { border-style: dashed; border-color: var(--accent-pink-bright); box-shadow: 0 0 20px var(--accent-pink-glow); }
+  50% { border-style: solid; border-color: var(--accent-pink); box-shadow: 0 0 8px var(--accent-pink-glow); }
+  75% { border-style: dashed; border-color: var(--accent-pink-bright); box-shadow: 0 0 20px var(--accent-pink-glow); }
+  100% { border-style: solid; border-color: var(--accent-pink); box-shadow: 0 0 8px var(--accent-pink-glow); }
+}
+
+/* Join */
+.join-node {
+  border-color: var(--accent-cyan);
+  background: var(--accent-cyan-bg);
+  min-width: 380px !important;
+}
+
+.join-node:hover {
+  border-color: var(--accent-cyan-bright);
+}
+
+.join-node.selected {
+  border-color: var(--accent-cyan);
+  box-shadow: 0 0 24px var(--accent-cyan-glow);
+}
+
+.join-node .node-header-icon {
+  background: var(--accent-cyan);
+  color: #000000;
+}
+
+.join-node .react-flow__handle {
+  border-color: var(--accent-cyan) !important;
+  background: var(--accent-cyan) !important;
+}
+
+.join-node .react-flow__handle-connecting {
+  box-shadow: 0 0 20px var(--accent-cyan);
+}
+
+.join-node.executing {
+  animation: node-loading-cyan 1s linear infinite;
+}
+
+@keyframes node-loading-cyan {
+  0% { border-style: solid; border-color: var(--accent-cyan); box-shadow: 0 0 8px var(--accent-cyan-glow); }
+  25% { border-style: dashed; border-color: var(--accent-cyan-bright); box-shadow: 0 0 20px var(--accent-cyan-glow); }
+  50% { border-style: solid; border-color: var(--accent-cyan); box-shadow: 0 0 8px var(--accent-cyan-glow); }
+  75% { border-style: dashed; border-color: var(--accent-cyan-bright); box-shadow: 0 0 20px var(--accent-cyan-glow); }
+  100% { border-style: solid; border-color: var(--accent-cyan); box-shadow: 0 0 8px var(--accent-cyan-glow); }
+}
+
 /* -- Handles -- */
 .react-flow__handle {
   width: 14px !important;
@@ -275,6 +358,14 @@
 .node-feature-row-with-handle .react-flow__handle-right {
   right: -23px !important;
   left: auto !important;
+}
+
+/* Arrow between input and output in InputOutputHandles */
+.node-feature-arrow {
+  color: var(--text-dim);
+  font-size: 14px;
+  flex-shrink: 0;
+  padding: 0 4px;
 }
 
 /* -- Header action buttons (skip, play) -- */

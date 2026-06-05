@@ -1,10 +1,15 @@
 import { useState, useCallback, useRef } from "react";
-import { runFromNode } from "../services/graphResolver";
+import { executeFlow } from "../services/api";
+import { serializeFlow } from "../services/serializer";
 import { buildGraph, topologicalSort } from "../services/graphUtils";
 
 /**
  * Hook that manages flow execution state: results, cache, skip map,
  * execution order, currently executing node, and the play handler.
+ *
+ * Execution is delegated to the backend via POST /api/flow/run.
+ * The backend handles graph resolution, parallel branches, and merging.
+ * Results stream back via SSE in real-time.
  */
 export function useFlowExecution(nodesRef, edgesRef) {
   const [execResults, setExecResults] = useState(null);
@@ -31,11 +36,11 @@ export function useFlowExecution(nodesRef, edgesRef) {
       setExecutionOrder([]);
       setShowResults(true);
 
+      // Show placeholder results immediately
       const graph = buildGraph(nodesRef.current, edgesRef.current);
       const order = topologicalSort(nodeId, graph);
       setExecutionOrder(order);
 
-      // Create placeholder results — all in "waiting" state
       const placeholders = order.map((id) => {
         const node = nodesRef.current.find((n) => n.id === id);
         return {
@@ -50,67 +55,81 @@ export function useFlowExecution(nodesRef, edgesRef) {
       });
       setExecResults(placeholders);
 
-      // Snapshot current skip map for the resolver
+      // Snapshot current skip map
       const currentSkips = { ...skipMap };
 
       try {
-        await runFromNode(
-          nodeId,
-          nodesRef.current,
-          edgesRef.current,
-          { cache: cacheRef.current, skipMap: currentSkips },
-          {
-            onNodeStart: (executingNodeId) => {
-              setCurrentlyExecutingId(executingNodeId);
-              if (executingNodeId) {
-                setExecResults((prev) =>
-                  (prev || []).map((r) =>
-                    r.node_id === executingNodeId ? { ...r, _status: "running" } : r
-                  )
-                );
-              }
-            },
-            onNodeResult: (result) => {
-              // Cache the result (skipped or not) for future runs
-              if (result.node_id) {
-                cacheRef.current[result.node_id] = result;
-              }
+        // Serialize flow and send to backend for execution
+        const serializedFlow = serializeFlow(nodesRef.current, edgesRef.current);
 
-              setExecResults((prev) =>
-                (prev || []).map((r) => {
-                  if (r.node_id !== result.node_id) return r;
-                  const status = result._skipped ? "skipped" : "done";
-                  return {
-                    ...result,
-                    _status: status,
-                    execution_log: {
-                      ...result.execution_log,
-                      stdout:
-                        result.execution_log?.stdout ||
-                        r.execution_log?.stdout ||
-                        "",
-                    },
-                  };
-                })
-              );
-            },
-            onNodeStdout: (nid, line) => {
-              setExecResults((prev) =>
-                (prev || []).map((r) =>
-                  r.node_id === nid
-                    ? {
-                        ...r,
-                        execution_log: {
-                          ...(r.execution_log || {}),
-                          stdout: (r.execution_log?.stdout || "") + line + "\n",
-                        },
-                      }
-                    : r
-                )
-              );
-            },
-          }
+                const stream = executeFlow(
+          nodeId,
+          serializedFlow.nodes,
+          serializedFlow.edges,
+          { cache: { ...cacheRef.current }, skipMap: currentSkips }
         );
+
+                await new Promise((resolve, reject) => {
+          stream.onOrder((orderList) => {
+            setExecutionOrder(orderList);
+          });
+
+                    stream.onNodeStart((executingNodeId) => {
+            setCurrentlyExecutingId(executingNodeId);
+            // Mark the node as running in the results
+            setExecResults((prev) =>
+              (prev || []).map((r) =>
+                r.node_id === executingNodeId ? { ...r, _status: "running" } : r
+              )
+            );
+          });
+
+          stream.onNodeResult((result) => {
+            // Cache result for future runs
+            if (result.node_id) {
+              cacheRef.current[result.node_id] = result;
+            }
+
+            setExecResults((prev) =>
+              (prev || []).map((r) => {
+                if (r.node_id !== result.node_id) return r;
+                const status = result._skipped ? "skipped" : "done";
+                return {
+                  ...result,
+                  _status: status,
+                  execution_log: {
+                    ...result.execution_log,
+                    stdout: result.execution_log?.stdout || r.execution_log?.stdout || "",
+                  },
+                };
+              })
+            );
+          });
+
+          stream.onStdout((nid, line) => {
+            setExecResults((prev) =>
+              (prev || []).map((r) =>
+                r.node_id === nid
+                  ? {
+                      ...r,
+                      execution_log: {
+                        ...(r.execution_log || {}),
+                        stdout: (r.execution_log?.stdout || "") + line + "\n",
+                      },
+                    }
+                  : r
+              )
+            );
+          });
+
+          stream.onComplete(() => {
+            resolve();
+          });
+
+          stream.onError((err) => {
+            reject(err);
+          });
+        });
       } catch (err) {
         setExecResults((prev) =>
           (prev || []).map((r) =>

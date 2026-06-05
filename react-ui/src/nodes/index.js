@@ -2,12 +2,16 @@ import InputNode, { executor as inputExecutor } from "./InputNode";
 import LlmNode, { executor as llmExecutor } from "./LlmNode";
 import OutputNode, { executor as outputExecutor } from "./OutputNode";
 import TransformNode, { executor as transformExecutor } from "./TransformNode";
+import SplitterNode, { executor as splitterExecutor } from "./SplitterNode";
+import JoinNode, { executor as joinExecutor } from "./JoinNode";
 
 export const nodeTypes = {
   inputNode: InputNode,
   llmNode: LlmNode,
   outputNode: OutputNode,
   transformNode: TransformNode,
+  splitterNode: SplitterNode,
+  joinNode: JoinNode,
 };
 
 /**
@@ -23,4 +27,6 @@ export const executors = {
   llmNode: llmExecutor,
   outputNode: outputExecutor,
   transformNode: transformExecutor,
+  splitterNode: splitterExecutor,
+  joinNode: joinExecutor,
 };

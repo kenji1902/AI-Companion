@@ -34,6 +34,33 @@ export const executor = {
       code: data.code || "",
     };
   },
+  serializeConfig(node) {
+    const data = node.data || {};
+    return {
+      inputs: (data.variables || []).reduce((acc, v) => {
+        acc[v.name] = { type: "any", default: v.value || "" };
+        return acc;
+      }, {}),
+      outputs: (data.outputs || []).reduce((acc, v) => {
+        acc[v.name] = { type: "any" };
+        return acc;
+      }, {}),
+      code: data.code || "",
+    };
+  },
+  deserializeConfig(config) {
+    if (!config) return {};
+    const inputs = config.inputs || {};
+    const outputs = config.outputs || {};
+    return {
+      variables: Object.entries(inputs).map(([name, def]) => ({
+        name,
+        value: def?.default || "",
+      })),
+      outputs: Object.keys(outputs).map((name) => ({ name })),
+      code: config.code || "",
+    };
+  },
   execute(nodeId, nodeType, nodeLabel, inputs, config, onStdout) {
     return new Promise((resolve, reject) => {
       const stream = executeNodeStream(nodeId, nodeType, nodeLabel, inputs, config);

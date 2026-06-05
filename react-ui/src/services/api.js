@@ -120,6 +120,104 @@ export function executeNodeStream(nodeId, nodeType, nodeLabel, inputs, config) {
 }
 
 /**
+ * Execute an entire flow on the backend.
+ * The backend handles graph resolution, parallel branches, and merge nodes.
+ * Streams results via SSE.
+ *
+ * @param {string} startNodeId
+ * @param {object[]} nodes - Serialized FlowNode[] (from serializeFlow)
+ * @param {object[]} edges - FlowEdge[]
+ * @param {object} [options] - { skipMap?: {} }
+ * @returns {object} - { onNodeResult, onComplete, onError, onOrder }
+ */
+export function executeFlow(startNodeId, nodes, edges, options = {}) {
+  const callbacks = {
+    onOrder: () => {},
+    onNodeStart: () => {},
+    onNodeResult: () => {},
+    onStdout: () => {},
+    onComplete: () => {},
+    onError: () => {},
+  };
+
+  const run = async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/flow/run`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          startNodeId,
+          nodes,
+          edges,
+          options,
+        }),
+      });
+
+      if (!res.ok) {
+        callbacks.onError(new Error(`Flow run failed: ${res.status}`));
+        return;
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+
+        for (const line of lines) {
+          if (line.startsWith("data: ")) {
+            try {
+              const msg = JSON.parse(line.slice(6));
+              switch (msg.type) {
+                case "order":
+                  callbacks.onOrder(msg.data);
+                  break;
+                case "node_start":
+                  callbacks.onNodeStart(msg.data.node_id);
+                  break;
+                case "node_result":
+                  callbacks.onNodeResult(msg.data);
+                  break;
+                case "stdout":
+                  callbacks.onStdout(msg.node_id, msg.line);
+                  break;
+                case "complete":
+                  callbacks.onComplete();
+                  break;
+                case "error":
+                  callbacks.onError(new Error(msg.data.error));
+                  break;
+              }
+            } catch (e) {
+              // skip unparseable
+            }
+          }
+        }
+      }
+    } catch (err) {
+      callbacks.onError(err);
+    }
+  };
+
+  run();
+
+  return {
+    onOrder: (cb) => { callbacks.onOrder = cb; },
+    onNodeStart: (cb) => { callbacks.onNodeStart = cb; },
+    onNodeResult: (cb) => { callbacks.onNodeResult = cb; },
+    onStdout: (cb) => { callbacks.onStdout = cb; },
+    onComplete: (cb) => { callbacks.onComplete = cb; },
+    onError: (cb) => { callbacks.onError = cb; },
+  };
+}
+
+/**
  * Connect to the WebSocket for real-time collaboration.
  * Calls onFlow(flowDocument) whenever a new flow is received from another user.
  * Returns { close } for cleanup.

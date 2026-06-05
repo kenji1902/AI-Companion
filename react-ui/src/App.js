@@ -83,14 +83,32 @@ function Flow() {
       const type = e.dataTransfer.getData("application/reactflow");
       if (!type || !reactFlowInstance.current) return;
       const pos = reactFlowInstance.current.screenToFlowPosition({ x: e.clientX, y: e.clientY });
-      setNodes((nds) =>
-        nds.concat({
+      setNodes((nds) => {
+        // Default data based on node type
+        let defaultData = { label: type.replace("Node", "") };
+
+        if (type === "splitterNode") {
+          defaultData = {
+            ...defaultData,
+            variables: [{ name: "input1", value: "" }],
+            outputs: [{ name: "branch1" }],
+          };
+        } else if (type === "joinNode") {
+          defaultData = {
+            ...defaultData,
+            variables: [{ name: "branch_output_1", value: "" }],
+            outputs: [{ name: "result" }],
+            code: `# Merge results from all parallel branches.\n# Each branch's output is available as a variable.\nresult = {\n    "branch_1": branch_output_1,\n}\n`,
+          };
+        }
+
+        return nds.concat({
           id: `${type}-${Date.now()}`,
           type,
           position: pos,
-          data: { label: type.replace("Node", "") },
-        })
-      );
+          data: defaultData,
+        });
+      });
       setTimeout(saveImmediately, 0);
     },
     [setNodes, saveImmediately]
@@ -218,7 +236,7 @@ function Flow() {
             value: typeof value === "object" ? JSON.stringify(value, null, 2) : String(value),
             language: "json",
             readOnly: true,
-            onChange: () => {},
+            onChange: () => { },
           });
         }}
       />
