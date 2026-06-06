@@ -62,19 +62,19 @@ export function useFlowExecution(nodesRef, edgesRef) {
         // Serialize flow and send to backend for execution
         const serializedFlow = serializeFlow(nodesRef.current, edgesRef.current);
 
-                const stream = executeFlow(
+        const stream = executeFlow(
           nodeId,
           serializedFlow.nodes,
           serializedFlow.edges,
           { cache: { ...cacheRef.current }, skipMap: currentSkips }
         );
 
-                await new Promise((resolve, reject) => {
+        await new Promise((resolve, reject) => {
           stream.onOrder((orderList) => {
             setExecutionOrder(orderList);
           });
 
-                    stream.onNodeStart((executingNodeId) => {
+          stream.onNodeStart((executingNodeId) => {
             setCurrentlyExecutingId(executingNodeId);
             // Mark the node as running in the results
             setExecResults((prev) =>
@@ -111,12 +111,12 @@ export function useFlowExecution(nodesRef, edgesRef) {
               (prev || []).map((r) =>
                 r.node_id === nid
                   ? {
-                      ...r,
-                      execution_log: {
-                        ...(r.execution_log || {}),
-                        stdout: (r.execution_log?.stdout || "") + line + "\n",
-                      },
-                    }
+                    ...r,
+                    execution_log: {
+                      ...(r.execution_log || {}),
+                      stdout: (r.execution_log?.stdout || "") + line + "\n",
+                    },
+                  }
                   : r
               )
             );
