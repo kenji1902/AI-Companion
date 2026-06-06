@@ -48,7 +48,7 @@ export async function executeNode(nodeId, nodeType, nodeLabel, inputs, config) {
  * Falls back to regular executeNode if the server doesn't support streaming.
  */
 export function executeNodeStream(nodeId, nodeType, nodeLabel, inputs, config) {
-  const callbacks = { onStdout: () => {}, onResult: () => {}, onError: () => {} };
+  const callbacks = { onStdout: () => { }, onResult: () => { }, onError: () => { } };
 
   const run = async () => {
     try {
@@ -63,7 +63,7 @@ export function executeNodeStream(nodeId, nodeType, nodeLabel, inputs, config) {
           config,
         }),
       });
-      
+
       if (!res.ok) {
         // Fallback to regular execution
         const result = await executeNode(nodeId, nodeType, nodeLabel, inputs, config);
@@ -78,7 +78,7 @@ export function executeNodeStream(nodeId, nodeType, nodeLabel, inputs, config) {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        
+
         buffer += decoder.decode(value, { stream: true });
         console.log(buffer);
         // Parse SSE messages
@@ -133,12 +133,12 @@ export function executeNodeStream(nodeId, nodeType, nodeLabel, inputs, config) {
  */
 export function executeFlow(startNodeId, nodes, edges, options = {}) {
   const callbacks = {
-    onOrder: () => {},
-    onNodeStart: () => {},
-    onNodeResult: () => {},
-    onStdout: () => {},
-    onComplete: () => {},
-    onError: () => {},
+    onOrder: () => { },
+    onNodeStart: () => { },
+    onNodeResult: () => { },
+    onStdout: () => { },
+    onComplete: () => { },
+    onError: () => { },
   };
 
   const run = async () => {
@@ -146,7 +146,7 @@ export function executeFlow(startNodeId, nodes, edges, options = {}) {
       const res = await fetch(`${API_BASE}/api/flow/run`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
+        body: JSON.stringify({
           start_node_id: startNodeId,
           nodes,
           edges,
@@ -170,7 +170,7 @@ export function executeFlow(startNodeId, nodes, edges, options = {}) {
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split("\n");
         buffer = lines.pop() || "";
-
+        console.log(lines)
         for (const line of lines) {
           if (line.startsWith("data: ")) {
             try {
@@ -185,7 +185,7 @@ export function executeFlow(startNodeId, nodes, edges, options = {}) {
                 case "node_result":
                   callbacks.onNodeResult(msg.data);
                   break;
-                                case "stdout":
+                case "stdout":
                   callbacks.onStdout(msg.data.node_id, msg.data.line);
                   break;
                 case "complete":
@@ -228,7 +228,7 @@ export function connectFlowWS(onFlow) {
   let reconnectTimer = null;
   let closed = false;
 
-    function connect() {
+  function connect() {
     if (closed) return;
 
     const url = `${WS_BASE}/ws`;
