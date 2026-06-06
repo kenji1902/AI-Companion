@@ -197,8 +197,8 @@ Add your own JSON files there for quick testing.
 ## How It Works
 
 1. The script imports `execute_node` from `python-server/ai_companion/node_executor.py` directly
-2. For flow execution, it reimplements the same graph traversal logic as `graphResolver.js` (build graph → topological sort → resolve inputs → execute each node)
-3. No Flask server, no WebSocket, no database — purely functional
+2. For flow execution, it reimplements the same graph traversal logic as `graph_resolver.py` (build graph → topological sort → resolve inputs → execute each node)
+3. No server, no WebSocket, no database — purely functional
 
 ## Tips
 

@@ -3,10 +3,10 @@
 Full-stack application for building AI pipelines with a visual node editor (ReactFlow).
 
 - **React UI** — Drag-and-drop flow editor
-- **Python Flask Server** — AI backend, persistence (SQLite), real-time sync (WebSocket)
-- **Node.js Server** — Optional auth / middleware layer (not in critical path)
+- **Python FastAPI Server** — AI backend, persistence (SQLite), real-time sync (WebSocket), flow execution engine
+- **Node.js Server** — Optional secondary service (not required)
 
-The React UI talks **directly** to Flask. The Node server is idle until you need auth or gateway logic.
+The React UI talks **directly** to the Python FastAPI server for all API endpoints. The Node.js server is optional and used only for separate features.
 
 ---
 
@@ -36,7 +36,7 @@ npm run dev
 ```
 
 - React UI: http://localhost:3000
-- Flask: http://localhost:5000
+- Python API: http://localhost:5000
 - Node (optional): http://localhost:4000
 
 ---
@@ -46,6 +46,6 @@ npm run dev
 | Layer | Tech | Purpose |
 |---|---|---|
 | Frontend | React, ReactFlow, Monaco Editor | Visual flow editor |
-| API Gateway | Node.js, Express | Route proxy, orchestration |
-| Backend | Python, Flask, flask-sock | AI logic, save/load, WebSocket |
+| Backend | Python, FastAPI, uvicorn, aiosqlite | AI logic, save/load, WebSocket, flow execution |
+| Optional | Node.js, Express | Route proxy, orchestration |
 | Persistence | SQLite (`companion.db`) | Flow document storage |

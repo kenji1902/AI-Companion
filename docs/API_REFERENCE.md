@@ -1,164 +1,140 @@
 # API Reference
 
-## Node.js Server (:4000) — Primary API
+## Python FastAPI Server (:5000) — Primary API
 
-React UI communicates with the Node.js server directly. All endpoints at `http://localhost:4000`.
+The React UI communicates with the Python FastAPI server. All endpoints at `http://localhost:5000`.
 
-| Endpoint | Method | Description |
-|---|---|---|
-| `/health` | GET | Health check |
-| `/api/flow/save` | POST | Save flow to JSON file + broadcast via WebSocket |
-| `/api/flow/load` | GET | Load saved flow from JSON file |
-| `/api/chat` | POST | Chat with AI companion (placeholder) |
-| `/api/node/process` | POST | Process a pipeline node (placeholder) |
-| `/api/node/execute` | POST | Execute a single node with resolved inputs |
-| `/api/node/execute-stream` | POST | Execute with SSE streaming (transform node) |
-| `/ws` | WebSocket | Receive flow updates from other users |
-| `/ws/terminal` | WebSocket | Interactive terminal session |
-
-## Python Server (:5000) — Optional
-
-Only runs the terminal WebSocket handler. All other logic has been moved to Node.js.
+### Flow Management
 
 | Endpoint | Method | Description |
 |---|---|---|
 | `/health` | GET | Health check |
+| `/flows` | GET | List all saved flows |
+| `/flows/{flow_id}` | GET | Load a specific flow |
+| `/flows/{flow_id}` | POST | Save a flow |
+
+### Node Execution
+
+| Endpoint | Method | Description |
+|---|---|---|
+| `/node/execute` | POST | Execute a single node with resolved inputs |
+| `/node/execute-stream` | POST | Execute with SSE streaming (for transform nodes) |
+
+### Flow Execution
+
+| Endpoint | Method | Description |
+|---|---|---|
+| `/flow/run` | POST | Execute a full flow end-to-end with SSE streaming |
+
+### WebSocket
+
+| Endpoint | Protocol | Description |
+|---|---|---|
 | `/ws/terminal` | WebSocket | Interactive terminal session |
-
----
-
-### POST /api/flow/save
-
-Request: FlowDocument JSON
-
-```json
-{
-  "id": "flow-main",
-  "name": "Main Flow",
-  "version": "1.0",
-  "nodes": [],
-  "edges": []
-}
-```
-
-Response 200:
-```json
-{ "status": "ok" }
-```
-
-Response 400:
-```json
-{ "error": "No flow data provided" }
-```
-
-Side effects: JSON file upsert + WebSocket broadcast to all connected clients.
-
----
-
-### GET /api/flow/load
-
-Response 200: Full FlowDocument JSON.
-Response 404:
-```json
-{ "error": "No flow found" }
-```
-
----
-
-### WS /ws (WebSocket)
-
-Server sends full FlowDocument JSON to all clients whenever a save occurs.
-
-Direction: Server → Client only.
-
-Message format:
-```json
-{
-  "id": "flow-main",
-  "name": "Main Flow",
-  "version": "1.0",
-  "nodes": [ ... ],
-  "edges": [ ... ]
-}
-```
-
----
-
-### WS /ws/terminal (WebSocket)
-
-Interactive shell terminal. Bidirectional communication. Spawns `cmd.exe` on Windows or `bash` on Unix.
-
----
-
-### POST /api/chat (Placeholder)
-
-```json
-// Request
-{ "message": "Hello", "conversation_id": "abc-123" }
-
-// Response
-{ "reply": "Echo from AI companion: Hello", "conversation_id": "abc-123" }
-```
-
----
-
-### POST /api/node/process (Placeholder)
-
-```json
-// Request
-{ "node_type": "transformNode", "inputs": { "var1": "10" } }
-
-// Response
-{ "node_type": "transformNode", "output": { "result": "Processed transformNode with inputs {'var1': '10'}" } }
-```
-
----
-
-### POST /api/node/execute
-
-```json
-// Request
-{
-  "node_id": "transformNode-123",
-  "node_type": "transformNode",
-  "node_label": "My Transform",
-  "inputs": { "var1": "hello", "var2": "world" },
-  "config": {
-    "inputs": { "var1": { "type": "any", "default": "" } },
-    "outputs": { "result": { "type": "any" } },
-    "code": "result = var1 + ' ' + var2"
-  }
-}
-
-// Response
-{
-  "node_id": "transformNode-123",
-  "node_label": "My Transform",
-  "node_type": "transformNode",
-  "outputs": { "out-result": "hello world" },
-  "execution_log": { "code": "...", "stdout": "", "result": { "out-result": "hello world" } },
-  "error": null
-}
-```
-
----
-
-### POST /api/node/execute-stream
-
-Same request format as `/api/node/execute`, but the response is an SSE (Server-Sent Events) stream:
-
-```
-data: {"type":"stdout","line":"Starting..."}
-
-data: {"type":"stdout","line":"Computation done"}
-
-data: {"type":"result","data":{"node_id":"...","outputs":{...}}}
-```
 
 ---
 
 ### GET /health
 
 ```json
-{ "status": "ok", "service": "node-server" }
+{ "status": "ok", "service": "ai-companion-python" }
 ```
+
+---
+
+### GET /flows
+
+Lists all saved flows.
+
+Response: Array of flow metadata objects.
+
+---
+
+### GET /flows/{flow_id}
+
+Loads a saved flow by ID.
+
+Response 200: Full FlowDocument JSON (nodes + edges + metadata).
+Response 404: `{ "error": "Flow '{flow_id}' not found" }`
+
+---
+
+### POST /flows/{flow_id}
+
+Saves a flow.
+
+Request body: FlowDocument JSON (nodes, edges, name, etc.).
+
+Response 200: `{ "status": "ok" }`
+
+---
+
+### POST /node/execute
+
+Execute a single node with resolved inputs.
+
+```json
+// Request
+{
+  "node_id": "transformNode-1710000001",
+  "node_type": "transformNode",
+  "node_label": "My Transform",
+  "inputs": { "var1": "hello", "var2": "world" },
+  "config": { ... }
+}
+
+// Response
+{
+  "node_id": "transformNode-1710000001",
+  "node_type": "transformNode",
+  "node_label": "My Transform",
+  "outputs": { "out-result": "hello world" },
+  "execution_log": { "code": "...", "stdout": "", "result": {...} },
+  "error": null
+}
+```
+
+---
+
+### POST /node/execute-stream
+
+Same as `/node/execute` but returns an SSE stream.
+
+```
+data: {"type":"stdout","line":"Starting..."}
+
+data: {"type":"result","data":{"node_id":"...","outputs":{...}}}
+```
+
+---
+
+### POST /flow/run
+
+Execute a full flow from a start node. Returns SSE stream.
+
+```json
+// Request
+{
+  "start_node_id": "output-1",
+  "nodes": [...],
+  "edges": [...],
+  "options": { "plan": [...], "skip_map": {}, "cache": {} }
+}
+```
+
+SSE events: `order`, `node_start`, `node_result`, `stdout`, `error`, `complete`.
+
+---
+
+### WS /ws/terminal
+
+Interactive shell terminal. Bidirectional WebSocket. Spawns `cmd.exe` on Windows or `bash` on Unix.
+
+## Node.js Server (:4000) — Optional
+
+The Node.js server is a secondary service. It is not required for the core flow editor or executor.
+
+| Endpoint | Method | Description |
+|---|---|---|
+| `/health` | GET | Health check |
+| ... | ... | Optional endpoints (check node-server/src/routes/) |

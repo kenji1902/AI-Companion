@@ -3,7 +3,7 @@
 ## Prerequisites
 
 - Node.js >= 18
-- Python >= 3.10 (only needed for transform node code execution — optional otherwise)
+- Python >= 3.10
 - pip
 
 ## Quick Install
@@ -43,49 +43,39 @@ No `.env` file is required by default. The server runs on port 4000.
 npm run dev
 ```
 
-This starts both the Node.js server and React dev server concurrently:
+This starts the React dev server. The Python server needs to be started separately:
 
-- **Node.js server** on `http://localhost:4000` — all API endpoints + WebSocket
+```powershell
+cd python-server
+.venv\Scripts\python run.py
+```
+
+- **Python server** on `http://localhost:5000` — all API endpoints + WebSocket
 - **React UI** on `http://localhost:3000` — the flow editor
-
-Or run them individually:
-
-```bash
-npm run dev:node     # Node server on :4000
-npm run dev:react    # React UI on :3000
-npm run dev:python   # Python server on :5000 (optional, terminal only)
-```
-
-## Production Build
-
-```bash
-npm run build:react   # Build the React UI into react-ui/build/
-npm start             # Start Node server (serves the built React app)
-```
 
 ## Architecture
 
 ```
-React UI (:3000) ──HTTP/WS──> Node.js Server (:4000)
+React UI (:3000) ──HTTP/WS──> Python FastAPI Server (:5000)
                                    │
-                                   ├── Flow CRUD (JSON file storage)
-                                   ├── Node execution (input, llm, output)
-                                   ├── Transform execution ──subprocess──> Python
-                                   ├── WebSocket flow sync
-                                   └── WebSocket terminal ──subprocess──> Shell
+                                   ├── Flow CRUD (SQLite persistence)
+                                   ├── Node execution (input, llm, transform, output)
+                                   ├── Flow execution (topological sort, parallel branches)
+                                   ├── WebSocket flow sync (broadcast on save)
+                                   └── WebSocket terminal (shell access)
 ```
 
-The Python server (:5000) is now optional — it only provides a terminal WebSocket. The Node.js server has its own built-in terminal handler, so Python is only required for transform node code execution.
+The Node.js server (:4000) is optional — it is NOT required for the core flow editor or executor. Python is the primary backend for all API endpoints.
 
 ## Troubleshooting
 
 ### "Cannot find module" errors
 
-Make sure you've run `npm run install:node` from the root or `npm install` inside `node-server/`.
+Make sure you've run `npm install` inside `react-ui/`.
 
 ### Transform node fails
 
-Make sure Python is installed and available as `python` in your PATH. Test it:
+Make sure Python is installed and available as `python` in your PATH.
 
 ```bash
 python --version
@@ -93,6 +83,6 @@ python --version
 
 ### WebSocket connection fails
 
-- Make sure the Node.js server is running on port 4000
+- Make sure the Python server is running on port 5000
 - The frontend auto-retries every 3 seconds
-- Check `netstat -ano | findstr :4000` to see if the port is in use
+- Check `netstat -ano | findstr :5000` to see if the port is in use

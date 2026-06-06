@@ -2,7 +2,7 @@
 
 ## Starting Servers
 
-### Python Server (backend - port 5000)
+### Python Server (primary API - port 5000)
 ```powershell
 cd python-server
 .venv\Scripts\python.exe run.py
@@ -14,7 +14,7 @@ cd react-ui
 npm start
 ```
 
-### Node.js Server (collaboration - port 4000)
+### Node.js Server (optional - port 4000)
 ```powershell
 cd node-server
 node server.js
