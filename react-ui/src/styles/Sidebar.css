@@ -97,6 +97,39 @@
   color: #ffffff;
 }
 
+/* ─── Run All button ─── */
+.sidebar-run-all {
+  padding: 0 0 8px 0;
+  margin-bottom: 4px;
+}
+
+.run-all-btn {
+  width: 100%;
+  padding: 10px 14px;
+  border: 2px solid var(--accent-green);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--accent-green);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.12s ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.run-all-btn:hover {
+  background: var(--accent-green);
+  color: #000000;
+}
+
+.run-all-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .sidebar-section-title {
   font-size: 11px;
   font-weight: 700;
@@ -166,3 +199,4 @@
   background: var(--accent-purple);
   color: #ffffff;
 }
+

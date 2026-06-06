@@ -37,6 +37,8 @@ export default function Sidebar({
   setFlowName,
   saveStatus,
   onSave,
+  onPlayAll,
+  isExecuting,
 }) {
   return (
     <aside className="sidebar">
@@ -62,6 +64,18 @@ export default function Sidebar({
           title="Save now"
         >
           Save
+        </button>
+      </div>
+
+      {/* Run all button */}
+      <div className="sidebar-run-all">
+        <button
+          className="run-all-btn"
+          onClick={onPlayAll}
+          disabled={isExecuting}
+          title={isExecuting ? "Running..." : "Run entire flow"}
+        >
+          {isExecuting ? "⟳" : "▶"} Run All
         </button>
       </div>
 

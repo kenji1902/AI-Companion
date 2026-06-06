@@ -24,6 +24,7 @@ import { nodeTypes } from "./nodes";
 import { getEdgeStyle } from "./services/edgeStyles";
 import { useFlowPersistence } from "./hooks/useFlowPersistence";
 import { useFlowExecution } from "./hooks/useFlowExecution";
+import { buildGraph, findAllReachableNodes, topologicalSortSet, getExecutionOrder } from "./services/graphUtils";
 
 function cssVar(name) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -153,61 +154,61 @@ function Flow() {
     [setNodes]
   );
 
-    // --- Enrich nodes with injected props ---
-    const enrichedNodes = nodes.map((n) => {
-      const status = execResults?.find((r) => r.node_id === n.id)?._status;
-      return {
-        ...n,
-        className: `${n.className || ""} ${status === "done" ? "node-done" : ""} ${status === "error" ? "node-error" : ""}`.trim(),
-        data: {
-          ...n.data,
-          nodeId: n.id,
-          onUpdate: (updatedData) => {
-            updateNodeData(n.id, updatedData);
-            triggerSave();
-          },
-          openModal: (m) => setModal(m),
-          onPlay: handlePlay,
-          running: isExecuting,
-          executing: status === "running",
-          nodeStatus: status,
-          isExecuting,
-          skip: skipMap[n.id] || false,
-          onToggleSkip: (nodeId) => setNodeSkip(nodeId, !skipMap[nodeId]),
-          getCachedResult,
+  // --- Enrich nodes with injected props ---
+  const enrichedNodes = nodes.map((n) => {
+    const status = execResults?.find((r) => r.node_id === n.id)?._status;
+    return {
+      ...n,
+      className: `${n.className || ""} ${status === "done" ? "node-done" : ""} ${status === "error" ? "node-error" : ""}`.trim(),
+      data: {
+        ...n.data,
+        nodeId: n.id,
+        onUpdate: (updatedData) => {
+          updateNodeData(n.id, updatedData);
+          triggerSave();
         },
-      };
-    });
+        openModal: (m) => setModal(m),
+        onPlay: handlePlay,
+        running: isExecuting,
+        executing: status === "running",
+        nodeStatus: status,
+        isExecuting,
+        skip: skipMap[n.id] || false,
+        onToggleSkip: (nodeId) => setNodeSkip(nodeId, !skipMap[nodeId]),
+        getCachedResult,
+      },
+    };
+  });
 
-    // --- Enrich edges with dynamic styles ---
-    const enrichedEdges = useMemo(() => {
-      // Build set of active node IDs (those that have started or finished)
-      const activeNodeIds = new Set();
-      if (execResults) {
-        execResults.forEach((r) => {
-          if (r._status && r._status !== "waiting") {
-            activeNodeIds.add(r.node_id);
-          }
-        });
+  // --- Enrich edges with dynamic styles ---
+  const enrichedEdges = useMemo(() => {
+    // Build set of active node IDs (those that have started or finished)
+    const activeNodeIds = new Set();
+    if (execResults) {
+      execResults.forEach((r) => {
+        if (r._status && r._status !== "waiting") {
+          activeNodeIds.add(r.node_id);
+        }
+      });
+    }
+
+    return edges.map((e) => {
+      const srcNode = nodes.find((n) => n.id === e.source);
+      const baseStyle = getEdgeStyle(srcNode);
+
+      if (isExecuting) {
+        const isActive = activeNodeIds.has(e.source) || activeNodeIds.has(e.target);
+        return {
+          ...e,
+          style: isActive
+            ? { ...baseStyle, stroke: cssVar("--accent-white"), strokeWidth: 3, opacity: 1 }
+            : { ...baseStyle, opacity: 0.12 },
+        };
       }
 
-      return edges.map((e) => {
-        const srcNode = nodes.find((n) => n.id === e.source);
-        const baseStyle = getEdgeStyle(srcNode);
-
-        if (isExecuting) {
-          const isActive = activeNodeIds.has(e.source) || activeNodeIds.has(e.target);
-          return {
-            ...e,
-            style: isActive
-              ? { ...baseStyle, stroke: cssVar("--accent-white"), strokeWidth: 3, opacity: 1 }
-              : { ...baseStyle, opacity: 0.12 },
-          };
-        }
-
-        return { ...e, style: baseStyle };
-      });
-    }, [edges, nodes, isExecuting, execResults]);
+      return { ...e, style: baseStyle };
+    });
+  }, [edges, nodes, isExecuting, execResults]);
 
   const onInit = useCallback((rfi) => {
     reactFlowInstance.current = rfi;
@@ -233,10 +234,17 @@ function Flow() {
         setFlowName={setFlowName}
         saveStatus={saveStatus}
         onSave={saveImmediately}
+                onPlayAll={() => {
+          const graph = buildGraph(nodesRef.current, edgesRef.current);
+          const order = getExecutionOrder(nodesRef.current[0]?.id || "", graph);
+          const terminal = order.length > 0 ? order[order.length - 1] : nodesRef.current[0]?.id;
+          if (terminal) handlePlay(terminal);
+        }}
+        isExecuting={isExecuting}
       />
       <div className={`flow-area ${isExecuting ? "flow-executing" : ""}`}>
         <ReactFlow
-                    nodes={enrichedNodes}
+          nodes={enrichedNodes}
           edges={enrichedEdges}
           onNodesChange={handleNodesChange}
           onEdgesChange={handleEdgesChange}

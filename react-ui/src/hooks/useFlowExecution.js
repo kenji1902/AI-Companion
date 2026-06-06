@@ -36,14 +36,16 @@ export function useFlowExecution(nodesRef, edgesRef) {
       setExecutionOrder([]);
       setShowResults(true);
 
-      // Show placeholder results immediately
+            // Show placeholder results immediately
       const graph = buildGraph(nodesRef.current, edgesRef.current);
       const order = topologicalSort(nodeId, graph);
       setExecutionOrder(order);
 
-      const placeholders = order.map((id) => {
+      // Build placeholder set indexed by node_id for easy lookup
+      const placeholderMap = {};
+      order.forEach((id) => {
         const node = nodesRef.current.find((n) => n.id === id);
-        return {
+        placeholderMap[id] = {
           node_id: id,
           node_type: node?.type || "unknown",
           node_label: node?.data?.label || id,
@@ -53,7 +55,8 @@ export function useFlowExecution(nodesRef, edgesRef) {
           _status: "waiting",
         };
       });
-      setExecResults(placeholders);
+      setExecResults(Object.values(placeholderMap));
+      const resultsMapRef = { current: placeholderMap };
 
       // Snapshot current skip map
       const currentSkips = { ...skipMap };
@@ -70,8 +73,30 @@ export function useFlowExecution(nodesRef, edgesRef) {
         );
 
         await new Promise((resolve, reject) => {
-          stream.onOrder((orderList) => {
+                    stream.onOrder((orderList) => {
             setExecutionOrder(orderList);
+            // Add any new nodes from backend order that aren't in results yet
+            setExecResults((prev) => {
+              const existing = prev || [];
+              const existingIds = new Set(existing.map((r) => r.node_id));
+              const newEntries = [];
+              for (const id of orderList) {
+                if (!existingIds.has(id)) {
+                  const node = nodesRef.current.find((n) => n.id === id);
+                  newEntries.push({
+                    node_id: id,
+                    node_type: node?.type || "unknown",
+                    node_label: node?.data?.label || id,
+                    outputs: {},
+                    execution_log: {},
+                    error: null,
+                    _status: "waiting",
+                  });
+                  existingIds.add(id);
+                }
+              }
+              return newEntries.length > 0 ? [...existing, ...newEntries] : existing;
+            });
           });
 
           stream.onNodeStart((executingNodeId) => {
