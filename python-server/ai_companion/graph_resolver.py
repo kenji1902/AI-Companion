@@ -34,8 +34,35 @@ def build_graph(nodes, edges):
             graph[tgt]["upstream"].append(edge)
     return graph
 
-
 def topological_sort(start_node_id, graph):
+    """Return node IDs in execution order (upstream first) using iterative DFS."""
+    visited = set()
+    order = []
+    stack = [(start_node_id, False)]  # (node, processed_flag)
+
+    while stack:
+        node_id, processed = stack.pop()
+        if processed:
+            order.append(node_id)
+            continue
+        if node_id in visited:
+            continue
+        visited.add(node_id)
+        # Push the node again with processed=True after its upstreams
+        stack.append((node_id, True))
+        # Push upstream dependencies (they need to be processed first)
+        entry = graph.get(node_id)
+        if entry:
+            # Push in reverse order to preserve original left-to-right order
+            for edge in reversed(entry["upstream"]):
+                dep_id = edge["source"]
+                if dep_id not in visited:
+                    stack.append((dep_id, False))
+    return order
+        
+
+    
+def topological_sort_recursion(start_node_id, graph):
     """Return node IDs in execution order (upstream first)."""
     visited = set()
     order = []
