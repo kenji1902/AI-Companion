@@ -45,8 +45,9 @@ export function DynamicOutputHandles({
             <input
               className="node-feature-var-input"
               placeholder="name"
-              value={v.name}
-              onChange={(e) => updateOutput(i, "name", e.target.value)}
+              defaultValue={v.name}
+              onBlur={(e) => updateOutput(i, "name", e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && e.target.blur()}
             />
             <div className="node-feature-output-tag">output</div>
             <button

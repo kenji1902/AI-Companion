@@ -9,13 +9,13 @@ export function useDynamicOutputs(data) {
 
   const addOutput = useCallback(() => {
     const newOut = { name: `out${outputs.length + 1}` };
-    data.onUpdate?.({ ...data, outputs: [...outputs, newOut] });
+    data.onUpdate?.({ outputs: [...outputs, newOut] });
   }, [outputs, data]);
 
   const removeOutput = useCallback(
     (index) => {
       const updated = outputs.filter((_, i) => i !== index);
-      data.onUpdate?.({ ...data, outputs: updated });
+      data.onUpdate?.({ outputs: updated });
     },
     [outputs, data]
   );
@@ -25,7 +25,7 @@ export function useDynamicOutputs(data) {
       const updated = outputs.map((v, i) =>
         i === index ? { ...v, [field]: value } : v
       );
-      data.onUpdate?.({ ...data, outputs: updated });
+      data.onUpdate?.({ outputs: updated });
     },
     [outputs, data]
   );

@@ -45,14 +45,16 @@ export function VariableInputHandles({
             <input
               className="node-feature-var-input"
               placeholder="name"
-              value={v.name}
-              onChange={(e) => updateVariable(i, "name", e.target.value)}
+              defaultValue={v.name}
+              onBlur={(e) => updateVariable(i, "name", e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && e.target.blur()}
             />
             <input
               className="node-feature-var-input"
               placeholder="value"
-              value={v.value}
-              onChange={(e) => updateVariable(i, "value", e.target.value)}
+              defaultValue={v.value}
+              onBlur={(e) => updateVariable(i, "value", e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && e.target.blur()}
             />
             <button
               className="node-feature-remove-btn"

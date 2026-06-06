@@ -50,15 +50,17 @@ export function InputOutputHandles({
             <input
               className="node-feature-var-input"
               placeholder="input name"
-              value={v.name}
-              onChange={(e) => updateVariable(i, "name", e.target.value)}
+              defaultValue={v.name}
+              onBlur={(e) => updateVariable(i, "name", e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && e.target.blur()}
             />
             <span className="node-feature-arrow">→</span>
             <input
               className="node-feature-var-input"
               placeholder="output name"
-              value={outName}
-              onChange={(e) => updateOutput(i, "name", e.target.value)}
+              defaultValue={outName}
+              onBlur={(e) => updateOutput(i, "name", e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && e.target.blur()}
             />
             {/* Output handle on the right */}
             <Handle
