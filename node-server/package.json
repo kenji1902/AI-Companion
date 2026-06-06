@@ -1,7 +1,7 @@
 {
   "name": "ai-companion-server",
   "version": "1.0.0",
-  "description": "Node.js API layer for AI Companion — orchestrates React frontend and Flask AI server",
+  "description": "Node.js API server for AI Companion — optional secondary service",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

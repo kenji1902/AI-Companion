@@ -16,9 +16,9 @@ from ai_companion import create_app
 app = create_app()
 
 if __name__ == "__main__":
-    host = os.getenv("FLASK_HOST", "0.0.0.0")
-    port = int(os.getenv("FLASK_PORT", 5000))
-    debug = os.getenv("FLASK_DEBUG", "true").lower() == "true"
+    host = os.getenv("HOST", "0.0.0.0")
+    port = int(os.getenv("PORT", 5000))
+    debug = os.getenv("DEBUG", "true").lower() == "true"
     uvicorn.run(
         "ai_companion:create_app",
         host=host,

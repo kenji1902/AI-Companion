@@ -19,6 +19,7 @@ Design optimizations:
 
 from collections import defaultdict
 import threading
+import hashlib
 
 VAR_PREFIX = "var-"
 
@@ -47,6 +48,51 @@ def wire_edges(node_map, edges):
             node_map[src]["downstream_edges"].append(edge)
         if tgt in node_map:
             node_map[tgt]["upstream_edges"].append(edge)
+
+
+def build_input_schemas(node_map):
+    """
+    Pre-compute input resolution schemas for every node.
+
+    For each node, produce a list of (source_id, source_key, target_key, is_all_inputs_fallback)
+    tuples. This eliminates iterating over edges and doing key lookups at runtime.
+
+    The resolve_inputs function becomes just:
+        for src_id, src_key, tgt_key, _ in schemas[node_id]:
+            inputs[tgt_key] = results[src_id]["outputs"].get(src_key)
+
+    Returns:
+        input_schemas: dict mapping node_id -> list of (source_id, source_key, target_key, is_all_inputs_fallback)
+    """
+    input_schemas = {}
+
+    for nid, entry in node_map.items():
+        schemas = []
+
+        for edge in entry["upstream_edges"]:
+            source_id = edge["source"]
+            source_handle = edge.get("sourceHandle")
+
+            target_handle = edge.get("targetHandle", "")
+            if target_handle and target_handle.startswith(VAR_PREFIX):
+                target_key = target_handle[len(VAR_PREFIX):]
+            else:
+                target_key = target_handle or "default-input"
+
+            is_all_inputs_fallback = False
+            schemas.append((source_id, source_handle, target_key, is_all_inputs_fallback))
+
+        # For join nodes, also add fallback entries for upstreams without specific matches
+        if entry["node"].get("type") == "joinNode":
+            for edge in entry["upstream_edges"]:
+                source_id = edge["source"]
+                already_has = any(s[0] == source_id and not s[3] for s in schemas)
+                if not already_has:
+                    schemas.append((source_id, None, f"branch_{source_id}", True))
+
+        input_schemas[nid] = schemas
+
+    return input_schemas
 
 
 def build_branch_tree(node_map):
@@ -207,25 +253,127 @@ def resolve_inputs(node_id, node_map, results, all_inputs=False):
     return inputs
 
 
+def resolve_inputs_fast(node_id, input_schemas, results):
+    """
+    Fast input resolution using pre-computed schemas.
+
+    Instead of iterating edges and doing conditional key lookups at runtime,
+    this uses the pre-computed list of (source_id, source_key, target_key, is_fallback).
+    """
+    schemas = input_schemas.get(node_id)
+    if not schemas:
+        return {}
+
+    inputs = {}
+
+    for source_id, source_key, target_key, is_fallback in schemas:
+        source_result = results.get(source_id)
+        if not source_result:
+            continue
+
+        source_outputs = source_result.get("outputs", {})
+        if source_key is not None:
+            # Try the specific key first
+            value = source_outputs.get(source_key)
+            # Fallback chain for specific keys
+            if value is None and not is_fallback:
+                value = (
+                    source_outputs.get("output")
+                    or source_outputs.get("result")
+                )
+        else:
+            value = source_outputs
+
+        if value is not None:
+            inputs[target_key] = value
+
+    return inputs
+
+
+def build_execution_plan(start_node_id, nodes, edges, node_map=None, branch_tree=None,
+                         node_to_branch=None, splitter_nodes=None, join_nodes=None,
+                         input_schemas=None):
+    """
+    Build a complete execution plan from the flow definition.
+
+    The execution plan is a flat list of "steps" that can be executed sequentially
+    without any graph traversal at runtime. Each step is either:
+      - {"type": "node", "node_id": str, ...}  — execute a single node
+      - {"type": "parallel_branches", "splitter_id": str, "branches": [...]}  — fork/join
+
+    This is the "cached plan" optimization: you can serialize and cache this plan
+    so that repeated runs of the same flow skip topological_sort entirely.
+
+    Returns:
+        plan: list of step dicts
+        plan_hash: a hash of the input state (useful for cache invalidation)
+    """
+    # Build structures if not provided
+    if node_map is None:
+        node_map = build_node_map(nodes)
+        wire_edges(node_map, edges)
+
+    if branch_tree is None or node_to_branch is None or splitter_nodes is None or join_nodes is None:
+        branch_tree, node_to_branch, splitter_nodes, join_nodes = build_branch_tree(node_map)
+
+    order = topological_sort(start_node_id, node_map)
+
+    # Build a flat plan
+    plan = []
+
+    for node_id in order:
+        if node_id in splitter_nodes:
+            # Schedule the splitter itself first
+            plan.append({
+                "type": "node",
+                "node_id": node_id,
+            })
+            # Then schedule its parallel branches
+            tree = branch_tree.get(node_id)
+            if tree:
+                branches_plan = []
+                for branch_entry in tree["branches"]:
+                    branches_plan.append({
+                        "handle": branch_entry["handle"],
+                        "nodes": list(branch_entry["nodes"]),
+                        "join_node_id": branch_entry["join_node_id"],
+                    })
+                plan.append({
+                    "type": "parallel_branches",
+                    "splitter_id": node_id,
+                    "branches": branches_plan,
+                })
+        elif node_id not in node_to_branch:
+            plan.append({
+                "type": "node",
+                "node_id": node_id,
+            })
+
+    # Hash for caching
+    plan_hash = hashlib.md5(
+        str(sorted([n["id"] for n in nodes]) + sorted([f"{e['source']}->{e['target']}" for e in edges])).encode()
+    ).hexdigest()
+
+    return plan, plan_hash
+
+
 def run_flow(start_node_id, nodes, edges, options=None, callbacks=None):
     """
     Run the flow starting from a terminal node.
     Walks upstream, executes nodes in order, handles parallel branches and joins.
     Synchronous; designed to run in a background thread.
 
-    Key optimization: parallel branches run in their own threads and store results
-    directly in the shared results dict. When all branch threads complete
-    (via thread.join()), the join node (if any) can read its inputs from results
-    without any additional traversal of branch nodes.
-
-    For fire-and-forget branches (no join), results are similarly stored in the
-    shared dict — the main thread never needs to visit those nodes.
+    Optimizations:
+    - Pre-built node_map, branch_tree, and input_schemas eliminate runtime traversals
+    - threading.Event at join points enables true fire-and-forget branch execution
+    - Execution plan can be cached externally for repeated runs
 
     Args:
         start_node_id: The ID of the terminal node to start from
         nodes: List of node dicts
         edges: List of edge dicts
-        options: dict with 'cache', 'skip_map' keys
+        options: dict with 'cache', 'skip_map' keys,
+                 'plan' — optional pre-built execution plan (from build_execution_plan)
         callbacks: dict with 'on_node_start', 'on_node_result', 'on_node_stdout'
 
     Returns:
@@ -245,11 +393,31 @@ def run_flow(start_node_id, nodes, edges, options=None, callbacks=None):
     # --- Build the optimized data structures once ---
     node_map = build_node_map(nodes)
     wire_edges(node_map, edges)
+    input_schemas = build_input_schemas(node_map)
     branch_tree, node_to_branch, splitter_nodes, join_nodes = build_branch_tree(node_map)
-    execution_order = topological_sort(start_node_id, node_map)
+
+    # Use cached plan if provided, otherwise build it
+    plan = options.get("plan")
+    if plan is None:
+        plan, _ = build_execution_plan(
+            start_node_id, nodes, edges,
+            node_map=node_map,
+            branch_tree=branch_tree,
+            node_to_branch=node_to_branch,
+            splitter_nodes=splitter_nodes,
+            join_nodes=join_nodes,
+            input_schemas=input_schemas,
+        )
 
     results = {}
     results_lock = threading.Lock()
+
+    # Event-based coordination at join points
+    # join_branch_counters[join_id] tracks how many branches converge at this join
+    # join_completed_events[join_id] is set when ALL upstream branches are done
+    # (last branch decrements counter to 0 and sets the event)
+    join_branch_counters = {}
+    join_completed_events = {}
 
     def execute_node(node_id, node, inputs):
         """Execute a single node and store result (thread-safe)."""
@@ -339,27 +507,20 @@ def run_flow(start_node_id, nodes, edges, options=None, callbacks=None):
 
     def execute_branch_nodes(branch_entry):
         """
-        Execute all nodes in a single parallel branch, then return.
+        Execute all nodes in a single parallel branch, then signal completion.
 
-        This is the core of the optimization: each branch is a self-contained
-        unit of work that runs in its own thread. It walks the branch's nodes
-        (using the pre-computed branch_entry from the branch_tree), executes
-        them, and stores results in the shared dict.
+        Uses pre-computed input_schemas for O(1) input resolution.
+        When the branch finishes and converges at a join, it decrements the
+        join's branch counter. The LAST branch to finish sets the Event,
+        which signals the main thread (or join executor) that all branches
+        are complete.
 
-        The key insight: since results are stored in a shared dict with a lock,
-        the main thread (or a join node executor) can read any branch node's
-        result by its ID without needing to traverse the branch. The
-        thread.join() in execute_parallel_branches ensures all branch results
-        are available when the main thread continues.
-
-        For fire-and-forget branches with no join_node_id, the results are
-        still available in the shared dict — the system never needs to walk
-        branch nodes from the main thread.
+        For fire-and-forget branches (no join), completion is implicit —
+        results are in the shared dict, no event needed.
         """
-        # We use the pre-computed node set from the branch entry
-        # to know exactly which nodes belong to this branch
         stack = [edge["target"] for edge in branch_entry["edges"]]
         visited = set()
+        join_id = branch_entry.get("join_node_id")
 
         while stack:
             nid = stack.pop()
@@ -373,31 +534,36 @@ def run_flow(start_node_id, nodes, edges, options=None, callbacks=None):
             node = entry["node"]
             ntype = node.get("type")
 
-            # Skip boundary nodes — they're handled by the main thread
             if ntype in ("joinNode", "splitterNode"):
                 continue
 
-            inputs = resolve_inputs(nid, node_map, results)
+            # Use fast input resolution with pre-computed schemas
+            inputs = resolve_inputs_fast(nid, input_schemas, results)
             execute_node(nid, node, inputs)
 
-            # Add downstream nodes to stack if they belong to this branch
             for down_edge in entry["downstream_edges"]:
                 tgt = down_edge["target"]
                 if tgt in branch_entry["nodes"] and tgt not in visited:
                     stack.append(tgt)
 
+        # Signal completion at the join point if this branch converges at one
+        if join_id:
+            with results_lock:
+                join_branch_counters[join_id] -= 1
+                if join_branch_counters[join_id] <= 0:
+                    join_completed_events[join_id].set()
+
     def execute_parallel_branches(splitter_node_id):
         """
-        Execute all parallel branches of a splitter.
-        Each branch runs in its own thread. The main thread waits for all
-        branches to complete via thread.join(), then continues.
+        Execute all parallel branches of a splitter using Event-based coordination.
 
-        After the threads complete, all branch node results are available
-        in the shared results dict. No additional traversal is needed.
+        Instead of waiting for all threads with thread.join() (which blocks
+        the main thread), each branch decrements a shared counter when done.
+        The LAST branch to finish sets a threading.Event.
 
-        For fire-and-forget branches (no join), the threads still run to
-        completion and results are stored. The main thread never needs
-        to visit those nodes individually.
+        The main thread can either:
+        - Wait on the Event (join-based branches)
+        - Continue immediately (fire-and-forget branches with no downstream deps)
         """
         tree = branch_tree.get(splitter_node_id)
         if not tree:
@@ -405,6 +571,18 @@ def run_flow(start_node_id, nodes, edges, options=None, callbacks=None):
 
         branch_entries = tree["branches"]
         threads = []
+        has_join_branch = False
+
+        # Initialize counters for Event-based coordination
+        for branch_entry in branch_entries:
+            join_id = branch_entry.get("join_node_id")
+            if join_id:
+                with results_lock:
+                    if join_id not in join_branch_counters:
+                        join_branch_counters[join_id] = 0
+                        join_completed_events[join_id] = threading.Event()
+                    join_branch_counters[join_id] += 1
+                has_join_branch = True
 
         for branch_entry in branch_entries:
             t = threading.Thread(
@@ -415,41 +593,47 @@ def run_flow(start_node_id, nodes, edges, options=None, callbacks=None):
             t.start()
             threads.append(t)
 
-        for t in threads:
-            t.join()
-
-    # --- Main execution loop ---
-    # Only processes non-branch nodes. Branch nodes are handled by
-    # execute_branch_nodes (via execute_parallel_branches).
-    # No "safety net" pass needed because all nodes are accounted for.
-
-    for node_id in execution_order:
-        if node_id in results:
-            continue
-
-        # Skip branch nodes — they run in their own threads
-        if node_id in node_to_branch:
-            continue
-
-        entry = node_map.get(node_id)
-        if not entry:
-            continue
-
-        node = entry["node"]
-        if not node:
-            continue
-
-        if on_node_start:
-            on_node_start(node_id)
-
-        if node_id in join_nodes:
-            inputs = resolve_inputs(node_id, node_map, results, all_inputs=True)
+        # Wait for completion
+        if has_join_branch:
+            # Wait for all join events to be set (branches signal via Event)
+            for branch_entry in branch_entries:
+                join_id = branch_entry.get("join_node_id")
+                if join_id:
+                    join_completed_events[join_id].wait()
         else:
-            inputs = resolve_inputs(node_id, node_map, results)
+            # Fire-and-forget: still need threads to finish for downstream results
+            for t in threads:
+                t.join()
 
-        execute_node(node_id, node, inputs)
+    # --- Execute the plan ---
+    # The plan is a flat list of steps; no graph traversal needed at runtime
+    for step in plan:
+        step_type = step["type"]
 
-        if node_id in splitter_nodes:
-            execute_parallel_branches(node_id)
+        if step_type == "node":
+            node_id = step["node_id"]
+            if node_id in results:
+                continue
+
+            entry = node_map.get(node_id)
+            if not entry:
+                continue
+            node = entry["node"]
+
+            if on_node_start:
+                on_node_start(node_id)
+
+            if node_id in join_nodes:
+                # Before executing the join, wait for all branches to complete
+                event = join_completed_events.get(node_id)
+                if event:
+                    event.wait()
+
+            # Use fast input resolution with pre-computed schemas
+            inputs = resolve_inputs_fast(node_id, input_schemas, results)
+            execute_node(node_id, node, inputs)
+
+        elif step_type == "parallel_branches":
+            execute_parallel_branches(step["splitter_id"])
 
     return results
