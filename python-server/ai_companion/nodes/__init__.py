@@ -7,6 +7,8 @@ from .input_node import InputNodeExecutor
 from .llm_node import LlmNodeExecutor
 from .transform_node import TransformNodeExecutor
 from .output_node import OutputNodeExecutor
+from .splitter_node import SplitterNodeExecutor
+from .join_node import JoinNodeExecutor
 
 # Registry: node_type → executor instance
 _executors = {}
@@ -27,3 +29,5 @@ register("inputNode", InputNodeExecutor())
 register("llmNode", LlmNodeExecutor())
 register("transformNode", TransformNodeExecutor())
 register("outputNode", OutputNodeExecutor())
+register("splitterNode", SplitterNodeExecutor())
+register("joinNode", JoinNodeExecutor())

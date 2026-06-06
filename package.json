@@ -9,7 +9,7 @@
     "install:all": "npm run install:node && npm run install:react",
     "dev:node": "cd node-server && npm run dev",
     "dev:react": "cd react-ui && npm start",
-    "dev": "concurrently \"npm run dev:node\" \"npm run dev:react\"",
+    "dev": "concurrently \"npm run dev:node\" \"npm run dev:react\" \"npm run dev:python\"",
     "build:react": "cd react-ui && npm run build",
     "start:node": "cd node-server && npm start",
     "start": "concurrently \"npm run start:node\"",

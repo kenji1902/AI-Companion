@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useRef } from "react";
+import React, { useState, useCallback, useRef, useMemo } from "react";
 import ReactFlow, {
   addEdge,
   Background,
@@ -87,22 +87,23 @@ function Flow() {
         // Default data based on node type
         let defaultData = { label: type.replace("Node", "") };
 
-                if (type === "splitterNode") {
+        if (type === "splitterNode") {
           defaultData = {
             ...defaultData,
             variables: [{ name: "input1", value: "" }],
             outputs: [{ name: "branch1" }],
           };
-                } else if (type === "llmNode") {
-                  defaultData = {
-                    ...defaultData,
-                    model: "ollama",
-                    ollamaModel: "mistral",
-                    deepseekModel: "deepseek-chat",
-                    systemPrompt: "You are a helpful assistant.",
-                    userMessage: "",
-                  };
-                } else if (type === "joinNode") {
+        } else if (type === "llmNode") {
+          defaultData = {
+            ...defaultData,
+            variables: [{ name: "var1", value: "" }],
+            model: "ollama",
+            ollamaModel: "mistral",
+            deepseekModel: "deepseek-chat",
+            systemPrompt: "You are a helpful assistant.",
+            userMessage: "",
+          };
+        } else if (type === "joinNode") {
           defaultData = {
             ...defaultData,
             variables: [{ name: "branch_output_1", value: "" }],
@@ -152,27 +153,61 @@ function Flow() {
     [setNodes]
   );
 
-  // --- Enrich nodes with injected props ---
+    // --- Enrich nodes with injected props ---
+    const enrichedNodes = nodes.map((n) => {
+      const status = execResults?.find((r) => r.node_id === n.id)?._status;
+      return {
+        ...n,
+        className: `${n.className || ""} ${status === "done" ? "node-done" : ""} ${status === "error" ? "node-error" : ""}`.trim(),
+        data: {
+          ...n.data,
+          nodeId: n.id,
+          onUpdate: (updatedData) => {
+            updateNodeData(n.id, updatedData);
+            triggerSave();
+          },
+          openModal: (m) => setModal(m),
+          onPlay: handlePlay,
+          running: isExecuting,
+          executing: status === "running",
+          nodeStatus: status,
+          isExecuting,
+          skip: skipMap[n.id] || false,
+          onToggleSkip: (nodeId) => setNodeSkip(nodeId, !skipMap[nodeId]),
+          getCachedResult,
+        },
+      };
+    });
 
-  const enrichedNodes = nodes.map((n) => ({
-    ...n,
-    data: {
-      ...n.data,
-      nodeId: n.id,
-      onUpdate: (updatedData) => {
-        updateNodeData(n.id, updatedData);
-        triggerSave();
-      },
-      openModal: (m) => setModal(m),
-      onPlay: handlePlay,
-      running: isExecuting,
-      executing: currentlyExecutingId === n.id,
-      isExecuting,
-      skip: skipMap[n.id] || false,
-      onToggleSkip: (nodeId) => setNodeSkip(nodeId, !skipMap[nodeId]),
-      getCachedResult,
-    },
-  }));
+    // --- Enrich edges with dynamic styles ---
+    const enrichedEdges = useMemo(() => {
+      // Build set of active node IDs (those that have started or finished)
+      const activeNodeIds = new Set();
+      if (execResults) {
+        execResults.forEach((r) => {
+          if (r._status && r._status !== "waiting") {
+            activeNodeIds.add(r.node_id);
+          }
+        });
+      }
+
+      return edges.map((e) => {
+        const srcNode = nodes.find((n) => n.id === e.source);
+        const baseStyle = getEdgeStyle(srcNode);
+
+        if (isExecuting) {
+          const isActive = activeNodeIds.has(e.source) || activeNodeIds.has(e.target);
+          return {
+            ...e,
+            style: isActive
+              ? { ...baseStyle, stroke: cssVar("--accent-white"), strokeWidth: 3, opacity: 1 }
+              : { ...baseStyle, opacity: 0.12 },
+          };
+        }
+
+        return { ...e, style: baseStyle };
+      });
+    }, [edges, nodes, isExecuting, execResults]);
 
   const onInit = useCallback((rfi) => {
     reactFlowInstance.current = rfi;
@@ -199,10 +234,10 @@ function Flow() {
         saveStatus={saveStatus}
         onSave={saveImmediately}
       />
-      <div className="flow-area">
+      <div className={`flow-area ${isExecuting ? "flow-executing" : ""}`}>
         <ReactFlow
-          nodes={enrichedNodes}
-          edges={edges}
+                    nodes={enrichedNodes}
+          edges={enrichedEdges}
           onNodesChange={handleNodesChange}
           onEdgesChange={handleEdgesChange}
           onConnect={onConnect}

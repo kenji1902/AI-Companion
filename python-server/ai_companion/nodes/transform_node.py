@@ -4,7 +4,6 @@ Executes user-provided Python code with resolved inputs as local variables.
 Supports streaming stdout for real-time output.
 """
 
-import sys
 import io
 import threading
 
@@ -28,22 +27,23 @@ class TransformNodeExecutor(BaseNodeExecutor):
             if varname not in local_scope:
                 local_scope[varname] = vardef.get("default", "")
 
-        old_stdout = sys.stdout
-        captured_output = io.StringIO()
-        sys.stdout = captured_output
+        stdout_buffer = io.StringIO()
 
-        exec_globals = {"__builtins__": __builtins__}
+        def custom_print(*args, sep=" ", end="\n", file=None, flush=False):
+            text = sep.join(str(a) for a in args) + end
+            stdout_buffer.write(text)
+
+        exec_globals = {"__builtins__": __builtins__, "__name__": "__main__"}
         exec_locals = local_scope.copy()
+        exec_locals["print"] = custom_print
 
         error = None
         try:
             exec(code, exec_globals, exec_locals)
         except Exception as e:
             error = str(e)
-        finally:
-            sys.stdout = old_stdout
 
-        stdout_text = captured_output.getvalue()
+        stdout_text = stdout_buffer.getvalue()
 
         outputs = {}
         for out_name in output_defs:
@@ -76,29 +76,19 @@ class TransformNodeExecutor(BaseNodeExecutor):
         line_queue = []
         event = threading.Event()
 
-        class StreamOut:
-            _buffer = ""
+        def custom_print(*args, sep=" ", end="\n", file=None, flush=False):
+            text = sep.join(str(a) for a in args) + end
+            parts = text.split("\n")
+            for p in parts[:-1]:
+                line_queue.append(p)
+                event.set()
+            if parts[-1]:
+                line_queue.append(parts[-1])
+                event.set()
 
-            def write(self, s):
-                self._buffer += s
-                while "\n" in self._buffer:
-                    idx = self._buffer.index("\n")
-                    line = self._buffer[:idx]
-                    self._buffer = self._buffer[idx + 1:]
-                    line_queue.append(line)
-                    event.set()
-
-            def flush(self):
-                if self._buffer:
-                    line_queue.append(self._buffer)
-                    self._buffer = ""
-                    event.set()
-
-        old_stdout = sys.stdout
-        sys.stdout = StreamOut()
-
-        exec_globals = {"__builtins__": __builtins__}
+        exec_globals = {"__builtins__": __builtins__, "__name__": "__main__"}
         exec_locals = local_scope.copy()
+        exec_locals["print"] = custom_print
         error = None
         outputs = {}
 
@@ -118,7 +108,6 @@ class TransformNodeExecutor(BaseNodeExecutor):
         t = threading.Thread(target=run_exec, daemon=True)
         t.start()
 
-        # Yield stdout lines as they arrive
         while not exec_done.is_set() or line_queue:
             if line_queue:
                 lines_to_send = list(line_queue)
@@ -137,8 +126,6 @@ class TransformNodeExecutor(BaseNodeExecutor):
                 outputs["result"] = exec_locals.get("result", None)
         else:
             error = exec_result.get("error", "Unknown error")
-
-        sys.stdout = old_stdout
 
         result = {
             "outputs": outputs,

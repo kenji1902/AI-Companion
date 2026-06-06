@@ -4,13 +4,21 @@ import { Handle, Position } from "reactflow";
 import { useNodeMeta } from "./shared/useNodeMeta";
 import { DescriptionSection } from "./features/Description/DescriptionSection";
 import { HeaderSection } from "./features/Header/HeaderSection";
+import { VariableInputHandles } from "./features/VariableInputs/VariableInputHandles";
+import { useVariableInputs } from "./features/VariableInputs/useVariableInputs";
 import { executeNode } from "../services/api";
 
 export const executor = {
   buildConfig(node) {
     const data = node.data || {};
     return {
-      inputs: { system_prompt: { type: "any", default: "" } },
+      inputs: {
+        system_prompt: { type: "any", default: "" },
+        ...(data.variables || []).reduce((acc, v) => {
+          acc[v.name] = { type: "any", default: "" };
+          return acc;
+        }, {}),
+      },
       outputs: { output: { type: "any" } },
       model: data.model || "ollama",
       ollamaModel: data.ollamaModel || "mistral",
@@ -23,7 +31,13 @@ export const executor = {
   serializeConfig(node) {
     const data = node.data || {};
     return {
-      inputs: { system_prompt: { type: "any", default: "" } },
+      inputs: {
+        system_prompt: { type: "any", default: "" },
+        ...(data.variables || []).reduce((acc, v) => {
+          acc[v.name] = { type: "any", default: "" };
+          return acc;
+        }, {}),
+      },
       outputs: { output: { type: "any" } },
       model: data.model || "ollama",
       ollamaModel: data.ollamaModel || "mistral",
@@ -33,8 +47,15 @@ export const executor = {
       tools: data.tools || {},
     };
   },
-  deserializeConfig(config) {
+    deserializeConfig(config) {
     if (!config) return {};
+    const inputs = config.inputs || {};
+    const variables = Object.entries(inputs)
+      .filter(([key]) => key !== "system_prompt")
+      .map(([name, def]) => ({
+        name,
+        value: def?.default || "",
+      }));
     return {
       model: config.model || "ollama",
       ollamaModel: config.ollamaModel || "mistral",
@@ -42,6 +63,7 @@ export const executor = {
       systemPrompt: config.systemPrompt || "",
       userMessage: config.userMessage || "",
       tools: config.tools || {},
+      variables: variables.length > 0 ? variables : undefined,
     };
   },
   execute(nodeId, nodeType, nodeLabel, inputs, config, onStdout) {
@@ -82,12 +104,13 @@ function ToolRow({ name, config, onEdit, onToggle, onRemove }) {
 export default function LlmNode({ data, selected }) {
   const { label, description, executing, openLabelModal, openDescModal } = useNodeMeta(data);
 
-  const model = data.model || "ollama";
+    const model = data.model || "ollama";
   const ollamaModel = data.ollamaModel || "mistral";
   const deepseekModel = data.deepseekModel || "deepseek-chat";
   const systemPrompt = data.systemPrompt || "";
   const userMessage = data.userMessage || "";
   const tools = data.tools || {};
+  const inputs = useVariableInputs(data);
 
   const update = (changes) => data.onUpdate?.({ ...data, ...changes });
 
@@ -146,7 +169,10 @@ export default function LlmNode({ data, selected }) {
       <HeaderSection icon={Bot} label={label} data={data} openLabelModal={openLabelModal} />
 
       <div className="node-body node-feature-body">
-        <DescriptionSection description={description} onEdit={openDescModal} />
+                <DescriptionSection description={description} onEdit={openDescModal} />
+
+        {/* Variable inputs — same as transform node */}
+        <VariableInputHandles {...inputs} />
 
         {/* Model selector */}
         <div className="node-feature-section">
@@ -180,7 +206,7 @@ export default function LlmNode({ data, selected }) {
           </div>
         </div>
 
-        {/* System Prompt — input handle + clickable text + output handle */}
+        {/* System Prompt — clickable text + output handle */}
         <div className="node-feature-section">
           <div className="node-feature-section-header">
             <span>System Prompt</span>

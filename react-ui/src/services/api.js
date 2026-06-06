@@ -1,8 +1,9 @@
-const API_BASE = process.env.REACT_APP_API_URL || "http://localhost:4000";
+const API_BASE = process.env.REACT_APP_API_URL || "http://localhost:5000";
 const WS_BASE = process.env.REACT_APP_WS_URL || "ws://localhost:4000";
 
 export async function saveFlow(flow) {
-  const res = await fetch(`${API_BASE}/api/flow/save`, {
+  const flowId = flow.id || "flow-main";
+  const res = await fetch(`${API_BASE}/api/flows/${flowId}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(flow),
@@ -12,7 +13,7 @@ export async function saveFlow(flow) {
 }
 
 export async function loadFlow() {
-  const res = await fetch(`${API_BASE}/api/flow/load`);
+  const res = await fetch(`${API_BASE}/api/flows/flow-main`);
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`Load failed: ${res.status}`);
   return res.json();
@@ -145,8 +146,8 @@ export function executeFlow(startNodeId, nodes, edges, options = {}) {
       const res = await fetch(`${API_BASE}/api/flow/run`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          startNodeId,
+                body: JSON.stringify({
+          start_node_id: startNodeId,
           nodes,
           edges,
           options,
@@ -184,8 +185,8 @@ export function executeFlow(startNodeId, nodes, edges, options = {}) {
                 case "node_result":
                   callbacks.onNodeResult(msg.data);
                   break;
-                case "stdout":
-                  callbacks.onStdout(msg.node_id, msg.line);
+                                case "stdout":
+                  callbacks.onStdout(msg.data.node_id, msg.data.line);
                   break;
                 case "complete":
                   callbacks.onComplete();

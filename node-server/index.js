@@ -16,13 +16,13 @@ app.use(express.json({ limit: "10mb" }));
 
 // ─── HTTP Routes ───
 
-// Flow persistence
+// Flow persistence (local db during prototyping)
 const flowRoutes = require("./src/routes/flow");
 app.use("/api/flow", flowRoutes);
 
-// Node execution
-const nodeRoutes = require("./src/routes/node");
-app.use("/api/node", nodeRoutes);
+// Proxy to Python for execution
+const pythonProxy = require("./src/routes/pythonProxy");
+app.use("/api/python", pythonProxy);
 
 // Chat
 app.post("/api/chat", (req, res) => {
@@ -73,7 +73,7 @@ server.on("upgrade", (request, socket, head) => {
 server.listen(PORT, () => {
   console.log(`Node server running on port ${PORT}`);
   console.log(`Flow APIs at http://localhost:${PORT}/api/flow`);
-  console.log(`Node execution at http://localhost:${PORT}/api/node`);
+  console.log(`Python proxy at http://localhost:${PORT}/api/python`);
   console.log(`WebSocket flow sync at ws://localhost:${PORT}/ws`);
   console.log(`WebSocket terminal at ws://localhost:${PORT}/ws/terminal`);
 });

@@ -90,6 +90,23 @@ body {
   position: relative;
 }
 
+/* When executing, dim all nodes except the one currently running */
+.flow-area.flow-executing .custom-node {
+  transition: filter 0.3s ease, opacity 0.3s ease;
+}
+
+.flow-area.flow-executing .custom-node.executing {
+  z-index: 10;
+  filter: grayscale(0) brightness(1.2);
+  opacity: 1;
+}
+
+/* Gray out everything else (waiting + done + error) */
+.flow-area.flow-executing .custom-node:not(.executing) {
+  filter: grayscale(1);
+  opacity: 0.4;
+}
+
 /* ReactFlow overrides */
 .react-flow__background {
   background: var(--bg-canvas) !important;
