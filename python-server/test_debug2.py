@@ -27,15 +27,15 @@ for e in edges:
         print(f"    sh: {e.get('sourceHandle')}  th: {e.get('targetHandle')}")
 
 # Check graph
-from ai_companion.graph_resolver import build_graph
-graph = build_graph(flow['nodes'], edges)
-
-entry = graph.get('transformNode-1780736662431')
-print(f"\nTest transform upstream edges: {len(entry['upstream'])}")
-for e in entry['upstream']:
+from ai_companion.graph_resolver import build_node_map, wire_edges
+node_map = build_node_map(flow['nodes'])
+wire_edges(node_map, edges)
+entry = node_map.get('transformNode-1780736662431')
+print(f"\nTest transform upstream edges: {len(entry['upstream_edges'])}")
+for e in entry['upstream_edges']:
     print(f"  {e['source']} -> {e['target']}")
 
-entry2 = graph.get('joinNode-1780678299323')
-print(f"\nJoin upstream edges: {len(entry2['upstream'])}")
-for e in entry2['upstream']:
+entry2 = node_map.get('joinNode-1780678299323')
+print(f"\nJoin upstream edges: {len(entry2['upstream_edges'])}")
+for e in entry2['upstream_edges']:
     print(f"  {e['source']} -> {e['target']}")

@@ -6,14 +6,15 @@ db = sqlite3.connect('data/companion.db')
 row = db.execute('SELECT data FROM flows WHERE id=?', ('flow-main',)).fetchone()
 flow = json.loads(row[0])
 
-from ai_companion.graph_resolver import build_graph, topological_sort
+from ai_companion.graph_resolver import build_node_map, wire_edges, topological_sort
 
 nodes = flow['nodes']
 edges = flow['edges']
-graph = build_graph(nodes, edges)
+node_map = build_node_map(nodes)
+wire_edges(node_map, edges)
 
 start = 'transformNode-1780736662431'
-order = topological_sort(start, graph)
+order = topological_sort(start, node_map)
 
 print("Topological order from test transform:")
 for i, nid in enumerate(order):
@@ -37,16 +38,9 @@ for nid in order:
     if not ex:
         continue
     
-    from ai_companion.graph_resolver import is_part_of_branch, resolve_inputs, resolve_all_inputs
+    from ai_companion.graph_resolver import resolve_inputs
     
-    if is_part_of_branch(nid, graph):
-        print(f"  SKIP {nid[-12:]} ({ntype}) - part of branch")
-        continue
-    
-    if ntype == 'joinNode':
-        inp = resolve_all_inputs(nid, graph, results)
-    else:
-        inp = resolve_inputs(nid, graph, results)
+    inp = resolve_inputs(nid, node_map, results)
     
     print(f"  EXEC {nid[-12:]} ({ntype}): inputs = {inp}")
     
@@ -57,9 +51,9 @@ for nid in order:
     if ntype == 'splitterNode':
         print("       -> running parallel branches")
         from collections import defaultdict
-        entry = graph.get(nid)
+        entry = node_map.get(nid)
         branches_by_handle = defaultdict(list)
-        for edge in entry['downstream']:
+        for edge in entry['downstream_edges']:
             branches_by_handle[edge.get('sourceHandle', 'default')].append(edge)
         
         for handle, edges_list in branches_by_handle.items():
@@ -76,7 +70,7 @@ for nid in order:
                     if cid in results:
                         continue
                     
-                    tinp = resolve_inputs(cid, graph, results)
+                    tinp = resolve_inputs(cid, node_map, results)
                     print(f"    BRANCH {cid[-12:]} ({cn.get('type')}): inputs = {tinp}")
                     
                     tex = get_executor(cn.get('type'))
@@ -85,9 +79,9 @@ for nid in order:
                         results[cid] = tresult
                         print(f"            outputs = {tresult.get('outputs', {})}")
                     
-                    c_entry = graph.get(cid)
+                    c_entry = node_map.get(cid)
                     if c_entry:
-                        for cedge in c_entry['downstream']:
+                        for cedge in c_entry['downstream_edges']:
                             ctarget = cedge['target']
                             ctn = next((n for n in nodes if n['id'] == ctarget), None)
                             if ctn and ctn.get('type') not in ('joinNode', 'splitterNode'):

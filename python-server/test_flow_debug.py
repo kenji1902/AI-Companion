@@ -6,7 +6,7 @@ db = sqlite3.connect('data/companion.db')
 row = db.execute('SELECT data FROM flows WHERE id=?', ('flow-main',)).fetchone()
 flow = json.loads(row[0])
 
-from ai_companion.graph_resolver import build_graph, topological_sort, resolve_inputs, run_flow
+from ai_companion.graph_resolver import build_node_map, wire_edges, topological_sort, resolve_inputs, run_flow
 
 nodes = flow['nodes']
 edges = flow['edges']

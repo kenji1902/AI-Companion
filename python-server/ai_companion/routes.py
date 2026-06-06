@@ -89,9 +89,10 @@ async def api_run_flow(request: Request):
         return {"error": "nodes is required"}, 400
 
     async def event_stream():
-        from .graph_resolver import build_graph, topological_sort
-        graph = build_graph(nodes, edges)
-        order = topological_sort(start_node_id, graph)
+        from .graph_resolver import build_node_map, wire_edges, topological_sort
+        node_map = build_node_map(nodes)
+        wire_edges(node_map, edges)
+        order = topological_sort(start_node_id, node_map)
 
         yield f"data: {json.dumps({'type': 'order', 'data': order})}\n\n"
         await asyncio.sleep(0)
