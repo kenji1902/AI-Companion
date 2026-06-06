@@ -20,7 +20,7 @@ const path = require("path");
  * @param {number}  [timeoutMs=30000]   - Kill process after this many ms
  * @returns {{ kill: function }} - Control object to kill the process
  */
-function runPython(scriptName, payload, callbacks, timeoutMs = 30000) {
+function runPython(scriptName, payload, callbacks, timeoutMs = 300000) {
   const { onLine, onStdout, onResult, onError } = callbacks;
   const scriptPath = path.join(__dirname, "..", "python_runner", scriptName);
   const python = process.platform === "win32" ? "python" : "python3";

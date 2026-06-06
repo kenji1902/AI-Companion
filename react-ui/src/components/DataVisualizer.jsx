@@ -189,7 +189,7 @@ function NodeResultCard({ result, index, isExecuting, onViewOutput }) {
       {execution_log?.prompt !== undefined && (
         <div className="result-section">
           <div className="result-section-title">Prompt</div>
-          <pre className="result-value">{String(execution_log.prompt)}</pre>
+          <pre className="result-value">{formatValue(execution_log.prompt)}</pre>
         </div>
       )}
 

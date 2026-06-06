@@ -143,6 +143,7 @@
 .llm-node {
   border-color: var(--accent-indigo);
   background: var(--accent-indigo-bg);
+  min-width: 320px !important;
 }
 
 .llm-node:hover {
@@ -510,4 +511,132 @@
   50% { border-style: solid; border-color: var(--accent-purple); box-shadow: 0 0 8px var(--accent-purple-glow); }
   75% { border-style: dashed; border-color: var(--accent-purple-bright); box-shadow: 0 0 20px var(--accent-purple-glow); }
   100% { border-style: solid; border-color: var(--accent-purple); box-shadow: 0 0 8px var(--accent-purple-glow); }
+}
+
+/* -- LLM Node specific styles -- */
+
+.llm-model-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.node-feature-select {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1.5px solid var(--border-muted);
+  border-radius: 8px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  outline: none;
+  transition: border-color 0.12s ease;
+}
+
+.node-feature-select:focus {
+  border-color: var(--accent-indigo);
+}
+
+.llm-section-toggle {
+  cursor: pointer;
+  user-select: none;
+}
+
+.node-feature-textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1.5px solid var(--border-muted);
+  border-radius: 8px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-family: inherit;
+  resize: vertical;
+  outline: none;
+  transition: border-color 0.12s ease;
+  box-sizing: border-box;
+}
+
+.node-feature-textarea:focus {
+  border-color: var(--accent-indigo);
+}
+
+/* Tool row */
+.tool-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tool-row-indicator {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent-indigo);
+  flex-shrink: 0;
+}
+
+.tool-row-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 4px;
+  transition: background 0.12s ease;
+}
+
+.tool-row-name:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.tool-row-toggle {
+  padding: 2px 8px;
+  border: 1.5px solid var(--border-muted);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.12s ease;
+  flex-shrink: 0;
+}
+
+.tool-row-toggle:hover {
+  border-color: var(--accent-amber);
+  color: var(--accent-amber);
+}
+
+/* System prompt row in LLM node */
+.system-prompt-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 8px 10px;
+  border: 1.5px solid var(--border-muted);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: border-color 0.12s ease;
+  min-height: 32px;
+}
+
+.system-prompt-row:hover {
+  border-color: var(--accent-indigo);
+  background: var(--bg-hover);
+}
+
+.system-prompt-text {
+  font-size: 12px;
+  color: var(--text-dim);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

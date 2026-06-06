@@ -87,13 +87,22 @@ function Flow() {
         // Default data based on node type
         let defaultData = { label: type.replace("Node", "") };
 
-        if (type === "splitterNode") {
+                if (type === "splitterNode") {
           defaultData = {
             ...defaultData,
             variables: [{ name: "input1", value: "" }],
             outputs: [{ name: "branch1" }],
           };
-        } else if (type === "joinNode") {
+                } else if (type === "llmNode") {
+                  defaultData = {
+                    ...defaultData,
+                    model: "ollama",
+                    ollamaModel: "mistral",
+                    deepseekModel: "deepseek-chat",
+                    systemPrompt: "You are a helpful assistant.",
+                    userMessage: "",
+                  };
+                } else if (type === "joinNode") {
           defaultData = {
             ...defaultData,
             variables: [{ name: "branch_output_1", value: "" }],
@@ -205,6 +214,9 @@ function Flow() {
           nodeTypes={nodeTypes}
           connectionLineStyle={{ stroke: cssVar("--edge-connecting"), strokeWidth: 3 }}
           fitView
+          fitViewOptions={{ minZoom: 0.1, maxZoom: 4 }}
+          minZoom={0.05}
+          maxZoom={2}
           panOnDrag={!modal}
           zoomOnScroll={!modal}
           panOnScroll={false}
