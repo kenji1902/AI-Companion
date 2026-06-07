@@ -15,6 +15,7 @@ unrelated branches are auto-skipped.
 
 from collections import defaultdict, deque
 import threading
+import functools
 
 VAR_PREFIX = "var-"
 
@@ -128,6 +129,7 @@ def topological_sort_upstream(start_node_id, node_map):
 def resolve_inputs_fast(node_id, input_schemas, results, results_lock):
     """Fast input resolution using pre-computed schemas. Thread-safe."""
     schemas = input_schemas.get(node_id)
+    # Early exit: no schemas means no inputs to resolve, skip lock entirely
     if not schemas:
         return {}
     inputs = {}
@@ -205,17 +207,20 @@ def run_flow(start_node_id, nodes, edges, options=None, callbacks=None):
     results = {}
     results_lock = threading.Lock()
 
-    # Per-join synchronization
+    # Per-join synchronization (per-execution namespace to avoid unbounded growth)
     join_done_events = {}
     join_current_counts = {}
 
-    # ---------- helper functions ----------
+    # ---------- Memoized helper: collect_branch_nodes ----------
+    # Memoize results using functools.lru_cache on (start_id, frozenset(exclude_splitters))
 
-    def collect_branch_nodes(start_id, exclude_splitters=None):
+    @functools.lru_cache(maxsize=None)
+    def _cached_collect_branch_nodes(start_id, exclude_splitters_frozen):
         """
-        Walk forward from start_id, collecting all nodes in this branch.
-        Includes joins and splitters (but doesn't traverse downstream of splitters).
+        BFS + topological sort of a branch subgraph.
+        Accepts frozenset for caching; exclude_splitters_frozen may be None.
         """
+        exclude = set(exclude_splitters_frozen) if exclude_splitters_frozen else set()
         reachable = set()
         queue = deque([start_id])
         while queue:
@@ -233,9 +238,18 @@ def run_flow(start_node_id, nodes, edges, options=None, callbacks=None):
                 tgt = edge["target"]
                 if tgt not in reachable:
                     queue.append(tgt)
-        if exclude_splitters:
-            reachable -= exclude_splitters
+        if exclude:
+            reachable -= exclude
         return topological_sort_of_set(reachable, node_map)
+
+    def collect_branch_nodes(start_id, exclude_splitters=None):
+        """
+        Walk forward from start_id, collecting all nodes in this branch.
+        Includes joins and splitters (but doesn't traverse downstream of splitters).
+        Wraps the memoized version, converting exclude_splitters to a hashable form.
+        """
+        frozen = frozenset(exclude_splitters) if exclude_splitters else frozenset()
+        return _cached_collect_branch_nodes(start_id, frozen)
 
     def execute_node(node_id, node, inputs):
         """Execute a single node and store result (thread-safe)."""
@@ -371,11 +385,18 @@ def run_flow(start_node_id, nodes, edges, options=None, callbacks=None):
                 inputs = resolve_inputs_fast(nid, input_schemas, results, results_lock)
                 execute_node(nid, node, inputs)
 
+    # ---------- Compute all_upstream once and reuse ----------
+    all_upstream = topological_sort_upstream(start_node_id, node_map)
+    all_upstream_set = set(all_upstream)
+
     # ---------- Auto-skip unrelated branches (for specific-node runs) ----------
+    # Store branch node sets during skip detection and reuse them.
+    # Also moved inside the run_all check so it doesn't run unconditionally.
+    branch_nodes_set = set()
 
     if not run_all:
-        # Find all nodes required upstream of the target
-        required_nodes = set(topological_sort_upstream(start_node_id, node_map))
+        # all_upstream already computed; reuse it as required_nodes
+        required_nodes = all_upstream_set
 
         # For each splitter, check which branches lead to required nodes
         skip_map = options.get("skip_map", {})
@@ -387,23 +408,21 @@ def run_flow(start_node_id, nodes, edges, options=None, callbacks=None):
                 branch_start = edge["target"]
                 branch_nodes = collect_branch_nodes(branch_start, {sid})
                 branch_set = set(branch_nodes)
+                branch_nodes_set.update(branch_nodes)
                 if not branch_set.intersection(required_nodes):
                     for bnid in branch_nodes:
                         skip_map[bnid] = True
         options["skip_map"] = skip_map
+    else:
+        # run_all=True: still need branch_nodes_set for parent plan filtering
+        for sid in splitter_nodes:
+            entry = node_map.get(sid)
+            if entry:
+                for edge in entry["downstream_edges"]:
+                    branch_subnodes = collect_branch_nodes(edge["target"], {sid})
+                    branch_nodes_set.update(branch_subnodes)
 
     # ---------- Parent plan execution ----------
-
-    # Compute all branch-internal nodes (handled by branch threads)
-    branch_nodes_set = set()
-    for sid in splitter_nodes:
-        entry = node_map.get(sid)
-        if entry:
-            for edge in entry["downstream_edges"]:
-                branch_subnodes = collect_branch_nodes(edge["target"], {sid})
-                branch_nodes_set.update(branch_subnodes)
-
-    all_upstream = topological_sort_upstream(start_node_id, node_map)
     parent_order = [nid for nid in all_upstream if nid not in branch_nodes_set]
 
     for node_id in parent_order:
