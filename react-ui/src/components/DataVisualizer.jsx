@@ -93,7 +93,7 @@ export default function DataVisualizer({ results, show, onClose, onOpen, isExecu
           </div>
 
           <div className="visualizer-body">
-            {results && results.map((result, idx) => (
+            {results && results.filter(r => r._status !== "skipped").map((result, idx) => (
               <NodeResultCard key={result.node_id || idx} result={result} index={idx} isExecuting={isExecuting} onViewOutput={onViewOutput} />
             ))}
             {hasResults && isExecuting && (
@@ -128,6 +128,8 @@ function NodeResultCard({ result, index, isExecuting, onViewOutput }) {
   } else if (status === "skipped") {
     statusClass = "result-card-skipped";
     statusBadge = <span className="result-status-badge status-skipped"><SkipForward size={12} /><span style={{marginLeft:4}}>Skipped</span></span>;
+  } else if (status === "cached") {
+    statusBadge = <span className="result-status-badge status-cached"><Check size={12} /><span style={{marginLeft:4}}>Cached</span></span>;
   } else if (status === "done") {
     statusBadge = <span className="result-status-badge status-done"><Check size={12} /><span style={{marginLeft:4}}>Done</span></span>;
   }
@@ -162,7 +164,15 @@ function NodeResultCard({ result, index, isExecuting, onViewOutput }) {
       {status === "skipped" && (
         <div className="result-section">
           <div className="result-section-title">Status</div>
-          <div className="result-value result-skipped-text">Used cached output from previous run</div>
+          <div className="result-value result-skipped-text">Unrelated branch — not executed</div>
+        </div>
+      )}
+
+      {/* Cached — show cached outputs with indicator */}
+      {status === "cached" && (
+        <div className="result-section">
+          <div className="result-section-title">Status</div>
+          <div className="result-value result-cached-text">Result from cached previous run</div>
         </div>
       )}
 

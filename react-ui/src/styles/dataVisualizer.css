@@ -261,6 +261,11 @@
   background: rgba(255, 159, 10, 0.15);
 }
 
+.status-cached {
+  color: var(--accent-purple-bright);
+  background: var(--accent-purple-bg, rgba(191, 90, 242, 0.15));
+}
+
 /* ??? Waiting card ??? */
 .result-card-waiting {
   opacity: 0.6;
@@ -364,6 +369,11 @@
 
 .result-skipped-text {
   color: var(--accent-amber);
+  font-style: italic;
+}
+
+.result-cached-text {
+  color: var(--accent-purple-bright);
   font-style: italic;
 }
 

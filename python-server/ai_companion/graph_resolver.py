@@ -274,14 +274,26 @@ def run_flow(start_node_id, nodes, edges, options=None, callbacks=None):
 
         skip_map = options.get("skip_map", {})
         cache = options.get("cache", {})
+
+        # If node is in the skip map (unrelated branch in specific-node run),
+        # mark it as skipped so the UI knows not to display it.
+        # Cache and skip are mutually exclusive markers:
+        #   "_skipped": True  → don't show in UI at all
+        #   "_cached": True   → show in UI with cached outputs
         if skip_map.get(node_id):
-            if node_id in cache:
-                cached_result = {**cache[node_id], "_skipped": True}
-            else:
-                cached_result = {
-                    "node_id": node_id, "node_type": node_type, "node_label": node_label,
-                    "outputs": {}, "execution_log": {}, "error": None, "_skipped": True,
-                }
+            skipped_result = {
+                "node_id": node_id, "node_type": node_type, "node_label": node_label,
+                "outputs": {}, "execution_log": {}, "error": None, "_skipped": True,
+            }
+            with results_lock:
+                results[node_id] = skipped_result
+            if on_node_result:
+                on_node_result(skipped_result)
+            return skipped_result
+
+        # If node result is available from cache, use it with a "_cached" marker
+        if node_id in cache:
+            cached_result = {**cache[node_id], "_cached": True}
             with results_lock:
                 results[node_id] = cached_result
             if on_node_result:

@@ -45,7 +45,7 @@ function Flow() {
   const { loaded, flowName, setFlowName, saveStatus, saveImmediately, triggerSave } =
     useFlowPersistence({ nodesRef, edgesRef }, setNodes, setEdges);
 
-  // --- Execution (play button, results, visualizer) ---
+    // --- Execution (play button, results, visualizer) ---
   const {
     execResults,
     currentlyExecutingId,
@@ -53,8 +53,6 @@ function Flow() {
     showResults,
     setShowResults,
     handlePlay,
-    skipMap,
-    setNodeSkip,
     getCachedResult,
   } = useFlowExecution(nodesRef, edgesRef);
 
@@ -154,7 +152,7 @@ function Flow() {
     [setNodes]
   );
 
-  // --- Enrich nodes with injected props ---
+    // --- Enrich nodes with injected props ---
   const enrichedNodes = nodes.map((n) => {
     const status = execResults?.find((r) => r.node_id === n.id)?._status;
     return {
@@ -173,8 +171,17 @@ function Flow() {
         executing: status === "running",
         nodeStatus: status,
         isExecuting,
-        skip: skipMap[n.id] || false,
-        onToggleSkip: (nodeId) => setNodeSkip(nodeId, !skipMap[nodeId]),
+        skip: n.data?.skip || false,
+        onToggleSkip: (nodeId) => {
+          setNodes((nds) =>
+            nds.map((nd) =>
+              nd.id === nodeId
+                ? { ...nd, data: { ...nd.data, skip: !nd.data?.skip } }
+                : nd
+            )
+          );
+          setTimeout(saveImmediately, 0);
+        },
         getCachedResult,
       },
     };

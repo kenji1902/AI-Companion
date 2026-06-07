@@ -49,6 +49,7 @@ export function serializeFlow(nodes, edges) {
         label: n.data?.label || n.type,
         description: n.data?.description || "",
         position: { x: n.position.x, y: n.position.y },
+        skip: n.data?.skip || false,
         config: nodeSpecificConfig,
       };
     }),
@@ -80,6 +81,7 @@ export function deserializeFlow(flow) {
       data: {
         label: n.label,
         description: n.description || "",
+        skip: n.skip || false,
         ...nodeSpecificData,
       },
     };
@@ -111,3 +113,4 @@ export function deserializeFlow(flow) {
 
   return { nodes, edges };
 }
+

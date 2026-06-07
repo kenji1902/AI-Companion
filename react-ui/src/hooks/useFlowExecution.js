@@ -3,6 +3,31 @@ import { executeFlow } from "../services/api";
 import { serializeFlow } from "../services/serializer";
 import { buildGraph, topologicalSort, getExecutionOrder } from "../services/graphUtils";
 
+const CACHE_STORAGE_KEY = "ai-companion-execution-cache";
+
+/**
+ * Load cache from localStorage.
+ */
+function loadCache() {
+  try {
+    const raw = localStorage.getItem(CACHE_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Save cache to localStorage.
+ */
+function saveCache(cache) {
+  try {
+    localStorage.setItem(CACHE_STORAGE_KEY, JSON.stringify(cache));
+  } catch {
+    // localStorage might be full or unavailable — silently ignore
+  }
+}
+
 /**
  * Hook that manages flow execution state: results, cache, skip map,
  * execution order, currently executing node, and the play handler.
@@ -19,15 +44,8 @@ export function useFlowExecution(nodesRef, edgesRef) {
   const [isExecuting, setIsExecuting] = useState(false);
   const [showResults, setShowResults] = useState(false);
 
-  // Cache: nodeId -> last successful result (across runs)
-  const cacheRef = useRef({});
-
-  // Skip map: nodeId -> boolean
-  const [skipMap, setSkipMap] = useState({});
-
-  const setNodeSkip = useCallback((nodeId, skip) => {
-    setSkipMap((prev) => ({ ...prev, [nodeId]: skip }));
-  }, []);
+  // Cache: nodeId -> last successful result (persisted in localStorage)
+  const cacheRef = useRef(loadCache());
 
   const handlePlay = useCallback(
     async (nodeId, runAll = false) => {
@@ -75,6 +93,14 @@ export function useFlowExecution(nodesRef, edgesRef) {
       setExecResults(Object.values(placeholderMap));
 
       try {
+        // Build skip map from node data (persisted in flow save)
+        const skipMap = {};
+        for (const n of nodesRef.current) {
+          if (n.data?.skip) {
+            skipMap[n.id] = true;
+          }
+        }
+
         // Serialize flow and send to backend for execution
         const serializedFlow = serializeFlow(nodesRef.current, edgesRef.current);
 
@@ -83,8 +109,11 @@ export function useFlowExecution(nodesRef, edgesRef) {
           serializedFlow.nodes,
           serializedFlow.edges,
           {
-            cache: { ...cacheRef.current },
-            skipMap: { ...skipMap },
+            // Only send cached results for nodes the user explicitly chose to skip
+            cache: Object.fromEntries(
+              Object.entries(cacheRef.current).filter(([id]) => skipMap[id])
+            ),
+            skipMap,
             run_all: runAll,
           }
         );
@@ -128,11 +157,23 @@ export function useFlowExecution(nodesRef, edgesRef) {
           stream.onNodeResult((result) => {
             if (result.node_id) {
               cacheRef.current[result.node_id] = result;
+              saveCache(cacheRef.current);
             }
             setExecResults((prev) =>
               (prev || []).map((r) => {
                 if (r.node_id !== result.node_id) return r;
-                const status = result._skipped ? "skipped" : "done";
+                // Three mutually exclusive states:
+                //   "_skipped": true  → unrelated branch, don't show in UI
+                //   "_cached": true   → from cache, show with cached marker
+                //   neither           → freshly executed this run
+                let status;
+                if (result._skipped) {
+                  status = "skipped";
+                } else if (result._cached) {
+                  status = "cached";
+                } else {
+                  status = "done";
+                }
                 return {
                   ...result,
                   _status: status,
@@ -150,12 +191,12 @@ export function useFlowExecution(nodesRef, edgesRef) {
               (prev || []).map((r) =>
                 r.node_id === nid
                   ? {
-                      ...r,
-                      execution_log: {
-                        ...(r.execution_log || {}),
-                        stdout: (r.execution_log?.stdout || "") + line + "\n",
-                      },
-                    }
+                    ...r,
+                    execution_log: {
+                      ...(r.execution_log || {}),
+                      stdout: (r.execution_log?.stdout || "") + line + "\n",
+                    },
+                  }
                   : r
               )
             );
@@ -177,7 +218,7 @@ export function useFlowExecution(nodesRef, edgesRef) {
         setCurrentlyExecutingId(null);
       }
     },
-    [nodesRef, edgesRef, skipMap]
+    [nodesRef, edgesRef]
   );
 
   const getCachedResult = useCallback((nodeId) => {
@@ -192,8 +233,6 @@ export function useFlowExecution(nodesRef, edgesRef) {
     showResults,
     setShowResults,
     handlePlay,
-    skipMap,
-    setNodeSkip,
     getCachedResult,
   };
 }
