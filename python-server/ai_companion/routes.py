@@ -112,12 +112,8 @@ async def api_run_flow(request: Request):
         def run_flow_thread():
             """Run the flow synchronously in a background thread."""
             try:
-                from .graph_resolver import build_branch_tree
-                branch_tree, node_to_branch, splitter_nodes, join_nodes = build_branch_tree(node_map)
-                plan = _build_plan_from_order(order, branch_tree, node_to_branch, splitter_nodes, join_nodes)
-                options_with_plan = {**options, "plan": plan}
                 run_flow_orchestrator(
-                    start_node_id, nodes, edges, options_with_plan,
+                    start_node_id, nodes, edges, options,
                     {"on_node_start": on_node_start, "on_node_result": on_node_result, "on_node_stdout": on_node_stdout},
                 )
             except Exception as e:
@@ -146,37 +142,6 @@ async def api_run_flow(request: Request):
             "Connection": "keep-alive",
         },
     )
-
-
-def _build_plan_from_order(order, branch_tree, node_to_branch, splitter_nodes, join_nodes):
-    """Build an execution plan (list of steps) from a pre-computed full order."""
-    # Collect all nodes that belong to any branch (including orphaned join downstream nodes)
-    all_branch_nodes = set()
-    for tree in branch_tree.values():
-        for branch_entry in tree["branches"]:
-            all_branch_nodes.update(branch_entry["nodes"])
-
-    plan = []
-    for nid in order:
-        if nid in splitter_nodes:
-            plan.append({"type": "node", "node_id": nid})
-            tree = branch_tree.get(nid)
-            if tree:
-                branches_plan = []
-                for branch_entry in tree["branches"]:
-                    branches_plan.append({
-                        "handle": branch_entry["handle"],
-                        "nodes": list(branch_entry["nodes"]),
-                        "join_node_id": branch_entry["join_node_id"],
-                    })
-                plan.append({
-                    "type": "parallel_branches",
-                    "splitter_id": nid,
-                    "branches": branches_plan,
-                })
-        elif nid not in all_branch_nodes:
-            plan.append({"type": "node", "node_id": nid})
-    return plan
 
 
 def register_websocket_routes(app):
