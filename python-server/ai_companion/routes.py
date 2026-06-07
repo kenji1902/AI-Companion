@@ -150,6 +150,12 @@ async def api_run_flow(request: Request):
 
 def _build_plan_from_order(order, branch_tree, node_to_branch, splitter_nodes, join_nodes):
     """Build an execution plan (list of steps) from a pre-computed full order."""
+    # Collect all nodes that belong to any branch (including orphaned join downstream nodes)
+    all_branch_nodes = set()
+    for tree in branch_tree.values():
+        for branch_entry in tree["branches"]:
+            all_branch_nodes.update(branch_entry["nodes"])
+
     plan = []
     for nid in order:
         if nid in splitter_nodes:
@@ -168,7 +174,7 @@ def _build_plan_from_order(order, branch_tree, node_to_branch, splitter_nodes, j
                     "splitter_id": nid,
                     "branches": branches_plan,
                 })
-        elif nid not in node_to_branch:
+        elif nid not in all_branch_nodes:
             plan.append({"type": "node", "node_id": nid})
     return plan
 

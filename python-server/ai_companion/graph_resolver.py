@@ -9,12 +9,22 @@ Handles:
 
 Design optimizations:
 1. node_map provides O(1) node lookups with upstream/downstream edges pre-wired
-2. branch_tree pre-computes the complete branch topology: splitter → branches → join
+2. branch_tree pre-computes the complete branch topology: splitter -> branches -> join
 3. Thread coordination: branch threads are self-contained, eliminating the need
    for the main thread to traverse every node in a branch to check completion
 4. Fire-and-forget branches (no join) run in their own threads with results
-   stored directly in the shared results dict — no extra traversal needed
-5. No "safety net" loop — the execution order only processes non-branch nodes
+   stored directly in the shared results dict -- no extra traversal needed
+5. No "safety net" loop -- the execution order only processes non-branch nodes
+
+Orphaned branch fix:
+- build_branch_tree: no longer stops traversal at joins; continues past them downstream.
+  Join nodes are added to the branch's nodes set so the branch thread can execute them.
+  Merge-point joins (referenced by multiple branches) are still coordinated via Events.
+- execute_branch_nodes: no longer skips join/splitter nodes; executes them normally.
+  Orphaned joins (only one branch feeds them) are handled entirely by the branch thread.
+- build_execution_plan / _build_plan_from_order: builds an all_branch_nodes set from all
+  branch entries. Nodes in this set are NOT added as separate plan steps.
+- execute_parallel_branches: only sets up Event-based coordination for merge-point joins.
 """
 
 from collections import defaultdict
@@ -56,10 +66,6 @@ def build_input_schemas(node_map):
 
     For each node, produce a list of (source_id, source_key, target_key, is_all_inputs_fallback)
     tuples. This eliminates iterating over edges and doing key lookups at runtime.
-
-    The resolve_inputs function becomes just:
-        for src_id, src_key, tgt_key, _ in schemas[node_id]:
-            inputs[tgt_key] = results[src_id]["outputs"].get(src_key)
 
     Returns:
         input_schemas: dict mapping node_id -> list of (source_id, source_key, target_key, is_all_inputs_fallback)
@@ -106,8 +112,9 @@ def build_branch_tree(node_map):
                     {
                         "handle": str,          # sourceHandle from splitter
                         "edges": [edge, ...],    # direct splitter output edges
-                        "nodes": set(),          # all nodes in this branch (excl. splitter & join)
-                        "join_node_id": str|None,# the join node at the end, if any
+                        "nodes": set(),          # all nodes in this branch (incl. joins, excl. splitter)
+                        "join_node_id": str|None,# the first join encountered in this branch path
+                        "join_nodes_encountered": [str, ...], # all join IDs in this branch path
                     },
                     ...
                 ]
@@ -117,8 +124,9 @@ def build_branch_tree(node_map):
         splitter_nodes: set of splitter node IDs
         join_nodes: set of join node IDs
 
-    This replaces the old flat _branch_nodes set with structured data
-    that allows O(1) lookups and direct thread coordination at join points.
+    Orphaned branch fix: traversal no longer stops at joins -- it continues past them
+    downstream, so nodes like "transform After join" (downstream of an orphaned join
+    with only one branch feeding it) are included in the branch's nodes set.
     """
     branch_tree = {}
     node_to_branch = {}
@@ -143,9 +151,11 @@ def build_branch_tree(node_map):
             branches_by_handle[handle].append(edge)
 
         branch_entries = []
+        # First pass: build basic branch nodes (stop at joins)
         for handle, edges in branches_by_handle.items():
             branch_nodes = set()
             join_node_id = None
+            join_nodes_encountered = []
             queue = [edge["target"] for edge in edges]
             visited = set()
 
@@ -156,7 +166,10 @@ def build_branch_tree(node_map):
                 visited.add(curr)
 
                 if curr in join_nodes:
-                    join_node_id = curr
+                    join_nodes_encountered.append(curr)
+                    if join_node_id is None:
+                        join_node_id = curr
+                    # Don't traverse past joins in first pass
                     continue
 
                 if curr in splitter_nodes:
@@ -181,11 +194,59 @@ def build_branch_tree(node_map):
                 "edges": edges,
                 "nodes": branch_nodes,
                 "join_node_id": join_node_id,
+                "join_nodes_encountered": join_nodes_encountered,
             }
             branch_entries.append(branch_entry)
 
             for bnid in branch_nodes:
                 node_to_branch[bnid] = branch_entry
+
+        # Second pass: for orphaned joins (referenced by only one branch in this splitter),
+        # extend the branch to include the join and everything downstream of it.
+        local_join_ref_counts = defaultdict(int)
+        for be in branch_entries:
+            jid = be["join_node_id"]
+            if jid:
+                local_join_ref_counts[jid] += 1
+
+        for be in branch_entries:
+            jid = be["join_node_id"]
+            if jid and local_join_ref_counts.get(jid, 0) == 1:
+                # Orphaned join: extend this branch to include the join and downstream
+                be["nodes"].add(jid)
+                # Traverse downstream from the join
+                queue = []
+                entry = node_map.get(jid)
+                if entry:
+                    for down_edge in entry["downstream_edges"]:
+                        tgt = down_edge["target"]
+                        if tgt not in be["nodes"]:
+                            queue.append(tgt)
+                visited = set(be["nodes"])
+                while queue:
+                    curr = queue.pop(0)
+                    if curr in visited:
+                        continue
+                    visited.add(curr)
+                    if curr in splitter_nodes or curr in join_nodes:
+                        be["nodes"].add(curr)
+                        sub_entry = node_map.get(curr)
+                        if sub_entry:
+                            for down_edge in sub_entry["downstream_edges"]:
+                                tgt = down_edge["target"]
+                                if tgt not in visited:
+                                    queue.append(tgt)
+                        continue
+                    be["nodes"].add(curr)
+                    entry = node_map.get(curr)
+                    if entry:
+                        for down_edge in entry["downstream_edges"]:
+                            tgt = down_edge["target"]
+                            if tgt not in visited:
+                                queue.append(tgt)
+                # Re-register nodes to branch mapping
+                for bnid in be["nodes"]:
+                    node_to_branch[bnid] = be
 
         branch_tree[splitter_id] = {
             "branches": branch_entries,
@@ -216,41 +277,6 @@ def topological_sort(start_node_id, node_map):
                 if dep_id not in visited:
                     stack.append((dep_id, False))
     return order
-
-
-def resolve_inputs(node_id, node_map, results, all_inputs=False):
-    """
-    Resolve input values for a node from upstream execution results.
-    If all_inputs is True (join node), include all source outputs.
-    """
-    entry = node_map.get(node_id)
-    if not entry:
-        return {}
-    inputs = {}
-
-    for edge in entry["upstream_edges"]:
-        source_result = results.get(edge["source"])
-        if not source_result:
-            continue
-
-        source_outputs = source_result.get("outputs", {})
-        source_value = (
-            source_outputs.get(edge.get("sourceHandle"))
-            or source_outputs.get("output")
-            or source_outputs.get("result")
-        )
-        if all_inputs and source_value is None:
-            source_value = source_outputs
-
-        target_handle = edge.get("targetHandle")
-        if target_handle and target_handle.startswith(VAR_PREFIX):
-            input_name = target_handle[len(VAR_PREFIX):]
-        else:
-            input_name = target_handle or (f"branch_{edge['source']}" if all_inputs else "default-input")
-
-        inputs[input_name] = source_value
-
-    return inputs
 
 
 def resolve_inputs_fast(node_id, input_schemas, results):
@@ -298,8 +324,8 @@ def build_execution_plan(start_node_id, nodes, edges, node_map=None, branch_tree
 
     The execution plan is a flat list of "steps" that can be executed sequentially
     without any graph traversal at runtime. Each step is either:
-      - {"type": "node", "node_id": str, ...}  — execute a single node
-      - {"type": "parallel_branches", "splitter_id": str, "branches": [...]}  — fork/join
+      - {"type": "node", "node_id": str, ...}  -- execute a single node
+      - {"type": "parallel_branches", "splitter_id": str, "branches": [...]}  -- fork/join
 
     This is the "cached plan" optimization: you can serialize and cache this plan
     so that repeated runs of the same flow skip topological_sort entirely.
@@ -317,6 +343,12 @@ def build_execution_plan(start_node_id, nodes, edges, node_map=None, branch_tree
         branch_tree, node_to_branch, splitter_nodes, join_nodes = build_branch_tree(node_map)
 
     order = topological_sort(start_node_id, node_map)
+
+    # Build a set of all nodes that belong to any branch (including orphaned join downstream nodes)
+    all_branch_nodes = set()
+    for tree in branch_tree.values():
+        for branch_entry in tree["branches"]:
+            all_branch_nodes.update(branch_entry["nodes"])
 
     # Build a flat plan
     plan = []
@@ -343,7 +375,7 @@ def build_execution_plan(start_node_id, nodes, edges, node_map=None, branch_tree
                     "splitter_id": node_id,
                     "branches": branches_plan,
                 })
-        elif node_id not in node_to_branch:
+        elif node_id not in all_branch_nodes:
             plan.append({
                 "type": "node",
                 "node_id": node_id,
@@ -373,7 +405,7 @@ def run_flow(start_node_id, nodes, edges, options=None, callbacks=None):
         nodes: List of node dicts
         edges: List of edge dicts
         options: dict with 'cache', 'skip_map' keys,
-                 'plan' — optional pre-built execution plan (from build_execution_plan)
+                 'plan' -- optional pre-built execution plan (from build_execution_plan)
         callbacks: dict with 'on_node_start', 'on_node_result', 'on_node_stdout'
 
     Returns:
@@ -413,9 +445,6 @@ def run_flow(start_node_id, nodes, edges, options=None, callbacks=None):
     results_lock = threading.Lock()
 
     # Event-based coordination at join points
-    # join_branch_counters[join_id] tracks how many branches converge at this join
-    # join_completed_events[join_id] is set when ALL upstream branches are done
-    # (last branch decrements counter to 0 and sets the event)
     join_branch_counters = {}
     join_completed_events = {}
 
@@ -515,12 +544,17 @@ def run_flow(start_node_id, nodes, edges, options=None, callbacks=None):
         which signals the main thread (or join executor) that all branches
         are complete.
 
-        For fire-and-forget branches (no join), completion is implicit —
+        For fire-and-forget branches (no join), completion is implicit --
         results are in the shared dict, no event needed.
+
+        Fix: Join and splitter nodes in the branch are now executed normally
+        instead of being skipped. Previously, orphaned join downstream nodes
+        wouldn't execute because the join itself was skipped.
         """
         stack = [edge["target"] for edge in branch_entry["edges"]]
         visited = set()
         join_id = branch_entry.get("join_node_id")
+        join_nodes_encountered = branch_entry.get("join_nodes_encountered", [])
 
         while stack:
             nid = stack.pop()
@@ -534,10 +568,32 @@ def run_flow(start_node_id, nodes, edges, options=None, callbacks=None):
             node = entry["node"]
             ntype = node.get("type")
 
-            if ntype in ("joinNode", "splitterNode"):
+            if ntype == "joinNode":
+                # Only execute this join if it's in the branch's nodes set
+                # (orphaned joins -- only one branch feeds them).
+                # Merge-point joins handled by main plan.
+                if nid in branch_entry["nodes"] and nid not in results:
+                    inputs = resolve_inputs_fast(nid, input_schemas, results)
+                    execute_node(nid, node, inputs)
+
+                # Still traverse downstream to handle orphaned branch nodes
+                for down_edge in entry["downstream_edges"]:
+                    tgt = down_edge["target"]
+                    if tgt in branch_entry["nodes"] and tgt not in visited:
+                        stack.append(tgt)
                 continue
 
-            # Use fast input resolution with pre-computed schemas
+            if ntype == "splitterNode":
+                # Execute the nested splitter normally
+                inputs = resolve_inputs_fast(nid, input_schemas, results)
+                execute_node(nid, node, inputs)
+                for down_edge in entry["downstream_edges"]:
+                    tgt = down_edge["target"]
+                    if tgt in branch_entry["nodes"] and tgt not in visited:
+                        stack.append(tgt)
+                continue
+
+            # Normal node execution with fast input resolution
             inputs = resolve_inputs_fast(nid, input_schemas, results)
             execute_node(nid, node, inputs)
 
@@ -564,6 +620,11 @@ def run_flow(start_node_id, nodes, edges, options=None, callbacks=None):
         The main thread can either:
         - Wait on the Event (join-based branches)
         - Continue immediately (fire-and-forget branches with no downstream deps)
+
+        Fix: Orphaned branches (where a join has only one branch feeding it)
+        are handled entirely by the branch thread, including execution of the
+        join node itself and any downstream nodes. The main plan only
+        coordinates merge-point joins referenced by multiple branches.
         """
         tree = branch_tree.get(splitter_node_id)
         if not tree:
@@ -573,10 +634,19 @@ def run_flow(start_node_id, nodes, edges, options=None, callbacks=None):
         threads = []
         has_join_branch = False
 
+        # Determine which joins are merge points (referenced by multiple branch entries)
+        # vs orphaned joins (referenced by only one branch)
+        join_ref_counts = {}
+        for tree_entry in branch_tree.values():
+            for branch_entry in tree_entry["branches"]:
+                join_id = branch_entry.get("join_node_id")
+                if join_id:
+                    join_ref_counts[join_id] = join_ref_counts.get(join_id, 0) + 1
+
         # Initialize counters for Event-based coordination
         for branch_entry in branch_entries:
             join_id = branch_entry.get("join_node_id")
-            if join_id:
+            if join_id and join_ref_counts.get(join_id, 0) > 1:
                 with results_lock:
                     if join_id not in join_branch_counters:
                         join_branch_counters[join_id] = 0
@@ -595,18 +665,15 @@ def run_flow(start_node_id, nodes, edges, options=None, callbacks=None):
 
         # Wait for completion
         if has_join_branch:
-            # Wait for all join events to be set (branches signal via Event)
             for branch_entry in branch_entries:
                 join_id = branch_entry.get("join_node_id")
-                if join_id:
+                if join_id and join_ref_counts.get(join_id, 0) > 1:
                     join_completed_events[join_id].wait()
         else:
-            # Fire-and-forget: still need threads to finish for downstream results
             for t in threads:
                 t.join()
 
     # --- Execute the plan ---
-    # The plan is a flat list of steps; no graph traversal needed at runtime
     for step in plan:
         step_type = step["type"]
 
@@ -624,12 +691,10 @@ def run_flow(start_node_id, nodes, edges, options=None, callbacks=None):
                 on_node_start(node_id)
 
             if node_id in join_nodes:
-                # Before executing the join, wait for all branches to complete
                 event = join_completed_events.get(node_id)
                 if event:
                     event.wait()
 
-            # Use fast input resolution with pre-computed schemas
             inputs = resolve_inputs_fast(node_id, input_schemas, results)
             execute_node(node_id, node, inputs)
 
