@@ -235,11 +235,11 @@ function Flow() {
         saveStatus={saveStatus}
         onSave={saveImmediately}
                 onPlayAll={() => {
-          const graph = buildGraph(nodesRef.current, edgesRef.current);
-          const order = getExecutionOrder(nodesRef.current[0]?.id || "", graph);
-          const terminal = order.length > 0 ? order[order.length - 1] : nodesRef.current[0]?.id;
-          if (terminal) handlePlay(terminal);
-        }}
+                  const graph = buildGraph(nodesRef.current, edgesRef.current);
+                  const order = getExecutionOrder(nodesRef.current[0]?.id || "", graph);
+                  const terminal = order.length > 0 ? order[order.length - 1] : nodesRef.current[0]?.id;
+                  if (terminal) handlePlay(terminal, true);
+                }}
         isExecuting={isExecuting}
       />
       <div className={`flow-area ${isExecuting ? "flow-executing" : ""}`}>

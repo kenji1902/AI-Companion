@@ -82,6 +82,9 @@ async def api_run_flow(request: Request):
     nodes = body.get("nodes", [])
     edges = body.get("edges", [])
     options = body.get("options", {})
+    # Ensure run_all is present (frontend sends it)
+    if "run_all" not in options:
+        options["run_all"] = True
 
     if not start_node_id:
         return {"error": "start_node_id is required"}, 400
