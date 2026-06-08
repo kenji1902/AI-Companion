@@ -61,7 +61,7 @@ def find_downstream_nodes(start_node_id, node_map):
     return reachable
 
 
-def find_all_reachable_nodes(start_node_id, node_map):
+def find_all_reachable_nodes(start_node_id, node_map, exclude_start=False):
     """
     Find ALL nodes that should execute when running from start_node_id.
 
@@ -69,6 +69,8 @@ def find_all_reachable_nodes(start_node_id, node_map):
     1. Walk upstream from start node to find all dependencies
     2. Find the roots (earliest upstream nodes with no upstream of their own)
     3. From each root, walk downstream to discover everything reachable
+
+    If exclude_start=True, the start_node_id itself is excluded from results.
 
     This captures orphaned branches that split off but don't reconnect
     to the main path downstream of the start node.
@@ -86,6 +88,7 @@ def find_all_reachable_nodes(start_node_id, node_map):
     Args:
         start_node_id: The node clicked by the user
         node_map: dict from build_node_map()
+        exclude_start: If True, exclude start_node_id from the result
 
     Returns:
         set of node IDs that should be executed when running from start_node_id
@@ -111,6 +114,9 @@ def find_all_reachable_nodes(start_node_id, node_map):
                 tgt = edge["target"]
                 if tgt not in all_nodes:
                     stack.append(tgt)
+
+    if exclude_start:
+        all_nodes.discard(start_node_id)
 
     return all_nodes
 

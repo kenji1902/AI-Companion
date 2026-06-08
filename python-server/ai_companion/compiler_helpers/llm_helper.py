@@ -1,0 +1,183 @@
+"""
+LLM helper functions — embedded into compiled pipeline scripts.
+
+Provides Ollama and DeepSeek API calling with tool support,
+message building with variable interpolation.
+"""
+
+import os as _os
+import json as _json
+import re as _re
+import string as _string
+import httpx as _httpx
+
+_OLLAMA_BASE = _os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
+_DEEPSEEK_API_KEY = _os.getenv("DEEPSEEK_API_KEY", "")
+_DEEPSEEK_BASE = "https://api.deepseek.com"
+
+
+def _interpolate(template, variables):
+    """Replace {varname} placeholders with values from variables dict."""
+    if not variables:
+        return template
+
+    def _replace_braces(match):
+        return "${" + match.group(1) + "}"
+
+    template_converted = _re.sub(r'\{(\w+)\}', _replace_braces, template)
+    try:
+        t = _string.Template(template_converted)
+        safe_vars = {k: str(v) for k, v in variables.items() if v is not None}
+        return t.safe_substitute(safe_vars)
+    except Exception:
+        return template
+
+
+def _execute_tool_calls(content, tool_configs):
+    """Parse LLM response for tool call patterns and execute them."""
+    results = []
+    pattern = r'\[(\w+):\s*(.*?)\]'
+    for match in _re.finditer(pattern, content, _re.IGNORECASE):
+        tool_name = match.group(1).lower()
+        args = match.group(2).strip()
+        tool_cfg = tool_configs.get(tool_name, {})
+        if tool_cfg.get("enabled", True):
+            result = ""
+            if tool_name == "calculator":
+                try:
+                    result = str(eval(args, {"__builtins__": {}}, {}))
+                except Exception as e:
+                    result = f"Error: {e}"
+            elif tool_name == "web_search":
+                result = f"[Web search for '{args}' -- requires search API key]"
+            else:
+                result = f"Unknown tool: {tool_name}"
+            results.append({"name": tool_name, "args": args, "result": result})
+    return results
+
+
+def _call_ollama(messages, model, tool_configs):
+    """Call Ollama API and return (output, error)."""
+    url = f"{_OLLAMA_BASE}/api/chat"
+    try:
+        resp = _httpx.post(
+            url,
+            json={"model": model, "messages": messages, "stream": False},
+            timeout=120,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        content = data.get("message", {}).get("content", _json.dumps(data))
+        # Check for tool calls
+        tool_results = _execute_tool_calls(content, tool_configs)
+        if tool_results:
+            messages.append({"role": "assistant", "content": content})
+            messages.append(
+                {
+                    "role": "system",
+                    "content": "Tool results:\n"
+                    + "\n".join(f"{t['name']}: {t['result']}" for t in tool_results)
+                    + "\n\nBased on these results, provide your final answer.",
+                }
+            )
+            resp2 = _httpx.post(
+                url,
+                json={"model": model, "messages": messages, "stream": False},
+                timeout=120,
+            )
+            resp2.raise_for_status()
+            data2 = resp2.json()
+            content = data2.get("message", {}).get("content", _json.dumps(data2))
+        return content, None
+    except Exception as e:
+        return "", str(e)
+
+
+def _call_deepseek(messages, model, tool_configs):
+    """Call DeepSeek API and return (output, error)."""
+    if not _DEEPSEEK_API_KEY:
+        return "", "DEEPSEEK_API_KEY not configured"
+    url = f"{_DEEPSEEK_BASE}/v1/chat/completions"
+    try:
+        resp = _httpx.post(
+            url,
+            json={"model": model, "messages": messages, "stream": False},
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {_DEEPSEEK_API_KEY}",
+            },
+            timeout=120,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        content = (
+            data.get("choices", [{}])[0]
+            .get("message", {})
+            .get("content", _json.dumps(data))
+        )
+        tool_results = _execute_tool_calls(content, tool_configs)
+        if tool_results:
+            messages.append({"role": "assistant", "content": content})
+            messages.append(
+                {
+                    "role": "system",
+                    "content": "Tool results:\n"
+                    + "\n".join(f"{t['name']}: {t['result']}" for t in tool_results)
+                    + "\n\nBased on these results, provide your final answer.",
+                }
+            )
+            resp2 = _httpx.post(
+                url,
+                json={"model": model, "messages": messages, "stream": False},
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {_DEEPSEEK_API_KEY}",
+                },
+                timeout=120,
+            )
+            resp2.raise_for_status()
+            data2 = resp2.json()
+            content = (
+                data2.get("choices", [{}])[0]
+                .get("message", {})
+                .get("content", _json.dumps(data2))
+            )
+        return content, None
+    except Exception as e:
+        return "", str(e)
+
+
+def _run_llm(
+    model,
+    ollama_model,
+    deepseek_model,
+    static_system_prompt,
+    static_user_message,
+    tool_configs,
+    inputs,
+):
+    """Build messages and call the appropriate LLM provider. Returns (output, error)."""
+    _system_parts = []
+    if static_system_prompt:
+        _filled_prompt = _interpolate(static_system_prompt, inputs)
+        _system_parts.append(_filled_prompt)
+    _wired_system = inputs.get("system_prompt")
+    if _wired_system:
+        _system_parts.append(str(_wired_system))
+    if isinstance(tool_configs, dict):
+        for _tool_name, _tool_cfg in tool_configs.items():
+            if _tool_cfg.get("enabled", True) and _tool_cfg.get("prompt"):
+                _system_parts.append(
+                    f"\n### Tool: {_tool_name}\n{_tool_cfg['prompt']}"
+                )
+    _messages = []
+    if _system_parts:
+        _messages.append({"role": "system", "content": "\n".join(_system_parts)})
+    _user_content = static_user_message or inputs.get("user_message")
+    if _user_content:
+        _messages.append({"role": "user", "content": str(_user_content)})
+    if not _messages:
+        _messages.append({"role": "user", "content": "Continue"})
+    if model == "deepseek":
+        return _call_deepseek(_messages, deepseek_model, tool_configs)
+    return _call_ollama(_messages, ollama_model, tool_configs)

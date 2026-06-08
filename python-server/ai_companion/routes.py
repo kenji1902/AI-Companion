@@ -10,7 +10,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Request
 from fastapi.responses import StreamingResponse
 from .terminal_handler import handle_terminal_ws
 from .node_executor import execute_node, execute_node_stream
-from .graph_resolver import run_flow as run_flow_orchestrator
+from .compiler import PipelineCompiler
 from .flow_store import load_flow, save_flow, list_flows
 
 router = APIRouter()
@@ -52,7 +52,6 @@ async def api_execute_node(request: Request):
 @router.post("/node/execute-stream")
 async def api_execute_node_stream(request: Request):
     body = await request.json()
-
     async def event_stream():
         for event in execute_node_stream(body):
             yield f"data: {json.dumps(event)}\n\n"
@@ -70,19 +69,50 @@ async def api_execute_node_stream(request: Request):
     )
 
 
-@router.post("/flow/run")
-async def api_run_flow(request: Request):
+@router.post("/flow/compile")
+async def api_compile_flow(request: Request):
     """
-    Run a full flow end-to-end with SSE streaming results.
-    The flow runs in a background thread. Events (node_start, node_result, stdout)
-    are pushed to a thread-safe queue, then the SSE generator reads from it.
+    Compile a flow graph into an executable Python script.
+    Returns the generated source code without executing it.
     """
     body = await request.json()
     start_node_id = body.get("start_node_id")
     nodes = body.get("nodes", [])
     edges = body.get("edges", [])
     options = body.get("options", {})
-    # Ensure run_all is present (frontend sends it)
+
+    if not start_node_id:
+        return {"error": "start_node_id is required"}, 400
+    if not nodes:
+        return {"error": "nodes is required"}, 400
+
+    try:
+        compiler = PipelineCompiler()
+        script = compiler.compile(start_node_id, nodes, edges, options)
+        return {
+            "status": "ok",
+            "script": script,
+            "node_count": len(nodes),
+            "edge_count": len(edges),
+        }
+    except Exception as e:
+        return {"error": str(e)}, 500
+
+
+@router.post("/flow/run")
+async def api_run_flow(request: Request):
+    """
+    Run a full flow end-to-end with SSE streaming results.
+    Uses the PipelineCompiler to generate an executable script,
+    then runs it in a background thread with callback instruments.
+    Events (node_start, node_result) are pushed to a thread-safe queue,
+    then the SSE generator reads from it.
+    """
+    body = await request.json()
+    start_node_id = body.get("start_node_id")
+    nodes = body.get("nodes", [])
+    edges = body.get("edges", [])
+    options = body.get("options", {})
     if "run_all" not in options:
         options["run_all"] = True
 
@@ -92,14 +122,23 @@ async def api_run_flow(request: Request):
         return {"error": "nodes is required"}, 400
 
     async def event_stream():
-        from .graph_resolver import build_node_map, wire_edges
+        # First, send the execution order (same format as before)
         from .graph_utils import get_execution_order
+        from .graph_resolver import build_node_map, wire_edges
         node_map = build_node_map(nodes)
         wire_edges(node_map, edges)
         order = get_execution_order(start_node_id, node_map)
 
         yield f"data: {json.dumps({'type': 'order', 'data': order})}\n\n"
         await asyncio.sleep(0)
+
+        # Compile the flow
+        compiler = PipelineCompiler()
+        try:
+            script = compiler.compile(start_node_id, nodes, edges, options)
+        except Exception as e:
+            yield f"data: {json.dumps({'type': 'error', 'data': {'error': f'Compilation failed: {e}'}})}\n\n"
+            return
 
         event_queue = asyncio.Queue()
 
@@ -112,19 +151,25 @@ async def api_run_flow(request: Request):
         def on_node_stdout(node_id, line):
             event_queue.put_nowait({"type": "stdout", "data": {"node_id": node_id, "line": line}})
 
-        def run_flow_thread():
-            """Run the flow synchronously in a background thread."""
+        def run_compiled_thread():
+            """Execute the compiled script in a background thread."""
             try:
-                run_flow_orchestrator(
-                    start_node_id, nodes, edges, options,
-                    {"on_node_start": on_node_start, "on_node_result": on_node_result, "on_node_stdout": on_node_stdout},
+                ns = {}
+                exec(script, ns)
+                ns["compiled_flow"](
+                    results=None,
+                    _callbacks={
+                        "on_node_start": on_node_start,
+                        "on_node_result": on_node_result,
+                        "on_node_stdout": on_node_stdout,
+                    },
                 )
             except Exception as e:
                 event_queue.put_nowait({"type": "error", "data": {"error": str(e)}})
             finally:
                 event_queue.put_nowait({"type": "complete", "data": {}})
 
-        thread = threading.Thread(target=run_flow_thread, daemon=True)
+        thread = threading.Thread(target=run_compiled_thread, daemon=True)
         thread.start()
 
         while True:
@@ -133,8 +178,6 @@ async def api_run_flow(request: Request):
             await asyncio.sleep(0)
             if event["type"] in ("complete", "error"):
                 break
-
-                thread.join(timeout=5)
 
     return StreamingResponse(
         event_stream(),
