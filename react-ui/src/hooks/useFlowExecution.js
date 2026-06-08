@@ -194,7 +194,7 @@ export function useFlowExecution(nodesRef, edgesRef) {
                     ...r,
                     execution_log: {
                       ...(r.execution_log || {}),
-                      stdout: (r.execution_log?.stdout || "") + line + "\n",
+                      stdout: (r.execution_log?.stdout || "") + line,
                     },
                   }
                   : r
