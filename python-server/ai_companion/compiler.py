@@ -720,8 +720,10 @@ class PipelineCompiler:
                     upstream_sources.add(edge["source"])
                 join_ref_counts[nid] = len(upstream_sources)
                 # Get nodes downstream of this join (excluding the join itself)
-                join_downstream_nodes[nid] = find_downstream_nodes(nid, node_map)
-                join_downstream_nodes[nid].discard(nid)
+                downstream = find_downstream_nodes(nid, node_map)
+                downstream.discard(nid)
+                # Topologically sort so they execute in correct dependency order
+                join_downstream_nodes[nid] = topological_sort_of_set(downstream, node_map)
 
         for sid in splitter_nodes:
             entry = node_map.get(sid)
@@ -745,6 +747,12 @@ class PipelineCompiler:
                     )
                 )
 
+                # Collect node execution statements into a try block.
+                # The finally block joins sub-branch threads to prevent deadlocks:
+                # if any node raises an exception, the thread still joins all nested
+                # threads before exiting, so _join_sync barriers don't hang.
+                try_body = []
+
                 for bnid in branch_nodes:
                     node_entry = node_map.get(bnid)
                     if not node_entry:
@@ -758,7 +766,7 @@ class PipelineCompiler:
                         if ref_count > 1:
                             # Skip check before _join_sync: if join is skipped, return immediately
                             skip_block = build_skip_return_block(bnid, bntype, bnode)
-                            func_body.append(
+                            try_body.append(
                                 ast.If(
                                     test=ast.Call(
                                         func=ast.Attribute(
@@ -774,23 +782,8 @@ class PipelineCompiler:
                                 )
                             )
 
-                            # Multi-source join: use sync barrier.
-                            # Only the last thread executes join + downstream.
-                            sync_assign = ast.Assign(
-                                targets=[ast.Name(id="_should_execute", ctx=ast.Store())],
-                                value=ast.Call(
-                                    func=ast.Name(id="_join_sync", ctx=ast.Load()),
-                                    args=[
-                                        ast.Constant(bnid),
-                                        ast.Constant(ref_count),
-                                    ],
-                                    keywords=[],
-                                ),
-                            )
-                            func_body.append(sync_assign)
-
-                            # Build the join execution block
-                            join_body = self._build_join_execution_stmts(
+                            # Build the join execution block (without sync - sync added separately)
+                            join_exec_body = self._build_join_execution_stmts(
                                 bnid, bnode, input_schemas.get(bnid, []),
                                 bnode.get("config", {})
                             )
@@ -825,51 +818,112 @@ class PipelineCompiler:
                                     # Splitter inside join's downstream: wrap_node_execution handles
                                     # skip/cache/callback/emitter, then add thread spawning
                                     dn_emitter = get_emitter(dn_type)
-                                    join_body.extend(
+                                    join_exec_body.extend(
                                         wrap_node_execution(dnid, dn_type, dn_node, dn_schemas, dn_config, dn_emitter)
                                     )
-                                    join_body.extend(
+                                    join_exec_body.extend(
                                         self._build_splitter_thread_spawn(dnid, dn_entry, "_all_branch_threads")
                                     )
                                 else:
                                     # Use unified wrapper for downstream nodes
                                     dn_emitter = get_emitter(dn_type)
-                                    join_body.extend(
+                                    join_exec_body.extend(
                                         wrap_node_execution(dnid, dn_type, dn_node, dn_schemas, dn_config, dn_emitter)
                                     )
 
-                            # If block: executing thread runs join + downstream
-                            func_body.append(
-                                ast.If(
-                                    test=ast.Name(id="_should_execute", ctx=ast.Load()),
-                                    body=join_body,
-                                    orelse=[ast.Return(value=ast.Constant(None))],
-                                )
-                            )
+                            # Wrap join sync + execution in a nested try/finally so that
+                            # _join_sync is ALWAYS called via the finally, even if
+                            # the join execution or downstream nodes raise an exception.
+                            # This prevents other waiting threads from hanging.
+                            # Use a flag to ensure sync is only called once.
+                            join_wrapper_body = [
+                                ast.Assign(
+                                    targets=[ast.Name(id="_sync_called", ctx=ast.Store())],
+                                    value=ast.Constant(False),
+                                ),
+                                ast.Try(
+                                    body=[
+                                        # Multi-source join: use sync barrier.
+                                        # Only the last thread executes join + downstream.
+                                        ast.Assign(
+                                            targets=[ast.Name(id="_should_execute", ctx=ast.Store())],
+                                            value=ast.Call(
+                                                func=ast.Name(id="_join_sync", ctx=ast.Load()),
+                                                args=[
+                                                    ast.Constant(bnid),
+                                                    ast.Constant(ref_count),
+                                                ],
+                                                keywords=[ast.keyword(arg="timeout", value=ast.Constant(300))],
+                                            ),
+                                        ),
+                                        ast.Assign(
+                                            targets=[ast.Name(id="_sync_called", ctx=ast.Store())],
+                                            value=ast.Constant(True),
+                                        ),
+                                        # If block: executing thread runs join + downstream
+                                        ast.If(
+                                            test=ast.Name(id="_should_execute", ctx=ast.Load()),
+                                            body=join_exec_body,
+                                            orelse=[ast.Return(value=ast.Constant(None))],
+                                        ),
+                                    ],
+                                    handlers=[],
+                                    orelse=[],
+                                    finalbody=[
+                                        # If _join_sync was not called (e.g. exception before it),
+                                        # call it in finally to unblock other threads.
+                                        # The call's return value doesn't matter since this thread
+                                        # is about to die from the original exception.
+                                        ast.If(
+                                            test=ast.UnaryOp(
+                                                op=ast.Not(),
+                                                operand=ast.Name(id="_sync_called", ctx=ast.Load()),
+                                            ),
+                                            body=[
+                                                ast.Expr(
+                                                    value=ast.Call(
+                                                        func=ast.Name(id="_join_sync", ctx=ast.Load()),
+                                                        args=[
+                                                            ast.Constant(bnid),
+                                                            ast.Constant(ref_count),
+                                                        ],
+                                                        keywords=[ast.keyword(arg="timeout", value=ast.Constant(30))],
+                                                    ),
+                                                ),
+                                            ],
+                                            orelse=[],
+                                        ),
+                                    ],
+                                ),
+                            ]
+                            try_body.extend(join_wrapper_body)
                         else:
                             # Single-source join: no sync needed
                             config = bnode.get("config", {})
                             schemas = input_schemas.get(bnid, [])
                             emitter = get_emitter(bntype)
                             if emitter:
-                                func_body.extend(emitter.emit(bnid, bnode, schemas, config))
+                                try_body.extend(emitter.emit(bnid, bnode, schemas, config))
                     else:
                         # Non-join node: use unified wrapper
                         config = bnode.get("config", {})
                         schemas = input_schemas.get(bnid, [])
                         emitter = get_emitter(bntype)
-                        func_body.extend(
+                        try_body.extend(
                             wrap_node_execution(bnid, bntype, bnode, schemas, config, emitter)
                         )
 
                         # If this is a nested splitter, add thread spawning after the node execution
                         if bntype == "splitterNode":
-                            func_body.extend(
+                            try_body.extend(
                                 self._build_splitter_thread_spawn(bnid, node_entry, "_all_branch_threads")
                             )
 
-                # Wait for any nested sub-branch threads spawned by internal splitters
-                func_body.append(
+                # Wrap the execution body in try/finally to protect against deadlocks.
+                # The finally block joins any nested sub-branch threads so that even
+                # if a node raises an exception, the thread doesn't exit without
+                # waiting for its children, which would hang _join_sync barriers.
+                finally_body = [
                     ast.For(
                         target=ast.Name(id="_t", ctx=ast.Store()),
                         iter=ast.Name(id="_all_branch_threads", ctx=ast.Load()),
@@ -887,6 +941,14 @@ class PipelineCompiler:
                             )
                         ],
                         orelse=[],
+                    )
+                ]
+                func_body.append(
+                    ast.Try(
+                        body=try_body,
+                        handlers=[],
+                        orelse=[],
+                        finalbody=finally_body,
                     )
                 )
 
