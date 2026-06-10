@@ -54,7 +54,7 @@ async def api_execute_node_stream(request: Request):
     body = await request.json()
     async def event_stream():
         for event in execute_node_stream(body):
-            yield f"data: {json.dumps(event)}\n\n"
+            yield f"data: {json.dumps(event, default=str)}\n\n"
             if event.get("type") == "result":
                 break
 
@@ -129,7 +129,7 @@ async def api_run_flow(request: Request):
         wire_edges(node_map, edges)
         order = get_execution_order(start_node_id, node_map)
 
-        yield f"data: {json.dumps({'type': 'order', 'data': order})}\n\n"
+        yield f"data: {json.dumps({'type': 'order', 'data': order}, default=str)}\n\n"
         await asyncio.sleep(0)
 
         # Compile the flow
@@ -137,7 +137,7 @@ async def api_run_flow(request: Request):
         try:
             script = compiler.compile(start_node_id, nodes, edges, options)
         except Exception as e:
-            yield f"data: {json.dumps({'type': 'error', 'data': {'error': f'Compilation failed: {e}'}})}\n\n"
+            yield f"data: {json.dumps({'type': 'error', 'data': {'error': f'Compilation failed: {e}'}}, default=str)}\n\n"
             return
 
         event_queue = asyncio.Queue()
@@ -146,12 +146,17 @@ async def api_run_flow(request: Request):
             event_queue.put_nowait({"type": "node_start", "data": {"node_id": node_id}})
 
         def on_node_result(result):
-            # Resolve any Future objects in the result before sending
-            # (async mode stores Futures in outputs dict, which aren't JSON-serializable)
+            # Resolve any Future objects in the result for SSE serialization
+            # without mutating the original results dict (which compiled code still uses).
             if "outputs" in result:
                 from .compiler_helpers.transform_helper import _resolve_async_output
-                result["outputs"] = _resolve_async_output(result["outputs"])
-            event_queue.put_nowait({"type": "node_result", "data": result})
+                resolved_outputs = _resolve_async_output(result["outputs"])
+                # Clone the result dict so we don't mutate the original
+                safe_result = dict(result)
+                safe_result["outputs"] = resolved_outputs
+                event_queue.put_nowait({"type": "node_result", "data": safe_result})
+            else:
+                event_queue.put_nowait({"type": "node_result", "data": result})
 
         def on_node_stdout(node_id, line):
             event_queue.put_nowait({"type": "stdout", "data": {"node_id": node_id, "line": line}})
@@ -179,7 +184,7 @@ async def api_run_flow(request: Request):
 
         while True:
             event = await event_queue.get()
-            yield f"data: {json.dumps(event)}\n\n"
+            yield f"data: {json.dumps(event, default=str)}\n\n"
             await asyncio.sleep(0)
             if event["type"] in ("complete", "error"):
                 break

@@ -38,8 +38,10 @@ def emit_fn_dependency_block(source_id, fn_name, is_async,
     3. Executes source node via its emitter (_transform_exec for transform,
        _run_llm for LLM, etc.)
     4. Stores result in results[source_id]
-    5. Extracts the output value and stores it in _inputs[fn_name]
-    6. If is_async, wraps the extraction with _resolve_async_output
+    5. Fires on_node_start and on_node_result callbacks so the UI shows
+       the fn-handle source node in execution results
+    6. Extracts the output value and stores it in _inputs[fn_name]
+    7. If is_async, wraps the extraction with _resolve_async_output
     
     Args:
         source_id: ID of the upstream function node to execute
@@ -224,9 +226,6 @@ def emit_fn_dependency_block(source_id, fn_name, is_async,
             )
     elif source_emitter:
         # Non-transform node: use its emitter, but let the caller handle caching
-        # We call the emitter directly rather than wrap_node_execution to avoid
-        # double-wrapping with cache/start/result callbacks (we handle those here).
-        # Use the source's own schemas (fn_schemas_map) which has fn-handles removed.
         emitted_source = source_emitter.emit(
             source_id, source_node, source_regular_schemas, source_config,
         )
@@ -287,6 +286,68 @@ def emit_fn_dependency_block(source_id, fn_name, is_async,
         )
         exec_body.append(store_result(source_id, fn_result_dict))
 
+        # Fire on_node_start callback so the UI shows this fn-handle node
+        exec_body.append(
+            ast.If(
+                test=ast.Call(
+                    func=ast.Attribute(
+                        value=ast.Name(id="_callbacks", ctx=ast.Load()),
+                        attr="get",
+                        ctx=ast.Load(),
+                    ),
+                    args=[ast.Constant("on_node_start")],
+                    keywords=[],
+                ),
+                body=[
+                    ast.Expr(
+                        value=ast.Call(
+                            func=ast.Subscript(
+                                value=ast.Name(id="_callbacks", ctx=ast.Load()),
+                                slice=ast.Constant("on_node_start"),
+                                ctx=ast.Load(),
+                            ),
+                            args=[ast.Constant(source_id)],
+                            keywords=[],
+                        )
+                    )
+                ],
+                orelse=[],
+            )
+        )
+
+        # Fire on_node_result callback so the UI shows this fn-handle node's result
+        exec_body.append(
+            ast.If(
+                test=ast.Call(
+                    func=ast.Attribute(
+                        value=ast.Name(id="_callbacks", ctx=ast.Load()),
+                        attr="get",
+                        ctx=ast.Load(),
+                    ),
+                    args=[ast.Constant("on_node_result")],
+                    keywords=[],
+                ),
+                body=[
+                    ast.Expr(
+                        value=ast.Call(
+                            func=ast.Subscript(
+                                value=ast.Name(id="_callbacks", ctx=ast.Load()),
+                                slice=ast.Constant("on_node_result"),
+                                ctx=ast.Load(),
+                            ),
+                            args=[ast.Subscript(
+                                value=ast.Name(id="results", ctx=ast.Load()),
+                                slice=ast.Constant(source_id),
+                                ctx=ast.Load(),
+                            )],
+                            keywords=[],
+                        )
+                    )
+                ],
+                orelse=[],
+            )
+        )
+
     # Wrap in "if source_id not in results"
     stmts.append(
         ast.If(
@@ -320,6 +381,7 @@ def emit_fn_dependency_block(source_id, fn_name, is_async,
         resolve_fn = ("_resolve_async_llm_output"
                       if source_type == "llmNode"
                       else "_resolve_async_output")
+        # Resolve Future to dict, then unwrap from dict to raw value
         stmts.append(
             ast.Assign(
                 targets=[
@@ -330,14 +392,21 @@ def emit_fn_dependency_block(source_id, fn_name, is_async,
                     )
                 ],
                 value=ast.Call(
-                    func=ast.Name(id=resolve_fn, ctx=ast.Load()),
-                    args=[ast.Name(id=fn_result_var, ctx=ast.Load())],
+                    func=ast.Name(id="_get_fn_value", ctx=ast.Load()),
+                    args=[ast.Call(
+                        func=ast.Name(id=resolve_fn, ctx=ast.Load()),
+                        args=[ast.Name(id=fn_result_var, ctx=ast.Load())],
+                        keywords=[],
+                    )],
                     keywords=[],
                 ),
             )
         )
     else:
-        # Sync: extract "output" key with fallback to "result"
+        # Sync: extract the raw value from the outputs dict.
+        # For standard nodes (LLM, output): outputs = {"output": value, "result": value}
+        # For transform with dynamic outputs: outputs = {"out-out1": value, ...}
+        # Single-value outputs are returned directly so fn1 = <value>, not fn1 = {'out-out1': <value>}.
         stmts.append(
             ast.Assign(
                 targets=[
@@ -348,51 +417,13 @@ def emit_fn_dependency_block(source_id, fn_name, is_async,
                     )
                 ],
                 value=ast.Call(
-                    func=ast.Attribute(
-                        value=ast.Name(id=fn_result_var, ctx=ast.Load()),
-                        attr="get",
-                        ctx=ast.Load(),
-                    ),
-                    args=[ast.Constant("output"), ast.Constant(None)],
+                    func=ast.Name(id="_get_fn_value", ctx=ast.Load()),
+                    args=[ast.Name(id=fn_result_var, ctx=ast.Load())],
                     keywords=[],
                 ),
             )
         )
-        
-        # Fallback to "result" key
-        stmts.append(
-            ast.If(
-                test=ast.Compare(
-                    left=ast.Subscript(
-                        value=ast.Name(id="_inputs", ctx=ast.Load()),
-                        slice=ast.Constant(fn_name),
-                        ctx=ast.Load(),
-                    ),
-                    ops=[ast.Is()],
-                    comparators=[ast.Constant(None)],
-                ),
-                body=[
-                    ast.Assign(
-                        targets=[
-                            ast.Subscript(
-                                value=ast.Name(id="_inputs", ctx=ast.Store()),
-                                slice=ast.Constant(fn_name),
-                                ctx=ast.Store(),
-                            )
-                        ],
-                        value=ast.Call(
-                            func=ast.Attribute(
-                                value=ast.Name(id=fn_result_var, ctx=ast.Load()),
-                                attr="get",
-                                ctx=ast.Load(),
-                            ),
-                            args=[ast.Constant("result")],
-                            keywords=[],
-                        ),
-                    )
-                ],
-                orelse=[],
-            )
-        )
+
+    
     
     return stmts

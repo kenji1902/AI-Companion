@@ -88,24 +88,39 @@ def _async_transform_exec(code, inputs, output_defs, _on_stdout=None):
 def _resolve_async_output(outputs_dict):
     """
     Resolve any Future values in an outputs dict to their actual values.
+    Returns the resolved dict (not a raw value), so it can be JSON-serialized
+    and displayed in the UI as key-value pairs.
     
     Handles two cases:
     - outputs_dict is a Future (transform async): the Future resolves to
-      (outputs_dict, stdout, error) — returns the resolved outputs_dict.
+      (outputs_dict, stdout, error) — returns the resolved outputs dict.
     - outputs_dict is a regular dict (LLM or sync): walks values and resolves
-      any Future objects found.
+      any Future objects found, then returns the dict.
+    
+    Returns a dict suitable for SSE serialization and UI display.
     """
+    if outputs_dict is None:
+        return None
+    
     if isinstance(outputs_dict, _futures.Future):
         # Transform async: outputs is a Future that resolves to (outputs, stdout, error)
         _fn_outputs, _fn_stdout, _fn_error = outputs_dict.result()
         if isinstance(_fn_outputs, dict):
-            return _fn_outputs
+            # Resolve any values that are themselves Futures
+            return _resolve_dict_futures(_fn_outputs)
         return _fn_outputs
     
+    if isinstance(outputs_dict, dict):
+        return _resolve_dict_futures(outputs_dict)
+    
+    return outputs_dict
+
+
+def _resolve_dict_futures(d):
+    """Walk a dict and resolve any Future values to their actual values."""
     _resolved = {}
-    for _key, _val in outputs_dict.items():
+    for _key, _val in d.items():
         if isinstance(_val, _futures.Future):
-            # LLM async: value is a Future that resolves to (output, error)
             _llm_output, _llm_error = _val.result()
             _resolved[_key] = _llm_output
         else:
@@ -113,16 +128,45 @@ def _resolve_async_output(outputs_dict):
     return _resolved
 
 
+def _get_fn_value(outputs_dict):
+    """
+    Extract the raw value from a node's outputs dict.
+    
+    Resolution order:
+    1. If "output" key exists -> return it (standard LLM/output nodes)
+    2. If "result" key exists -> return it (simple transform nodes)
+    3. If only one value in dict -> return it directly (dynamic outputs)
+    4. Otherwise -> return the whole dict (multi-output dynamic nodes)
+    
+    This is used in the compiled flow to assign fn-handle values directly:
+        fn1 = _get_fn_value(results['n3']['outputs'])
+        # fn1 is the promise/value, not {"out-out1": promise}
+    
+    Returns None if outputs_dict is None or not a dict with extractable values.
+    """
+    if outputs_dict is None:
+        return None
+    
+    if not isinstance(outputs_dict, dict):
+        return outputs_dict
+    
+    if "output" in outputs_dict:
+        return outputs_dict["output"]
+    
+    if "result" in outputs_dict:
+        return outputs_dict["result"]
+    
+    if len(outputs_dict) == 1:
+        return next(iter(outputs_dict.values()))
+    
+    return outputs_dict
+
+
 def _resolve_fn_dependency(result_outputs, is_async):
     """
     Safely extract a function dependency's output value from its result dict.
     
-    Handles:
-    - Sync output: returns result_outputs.get("output") or result_outputs.get("result")
-    - Async output (transform): result_outputs is a Future[(outputs_dict, stdout, error)].
-      The Future is resolved, then "output" or "result" is extracted from outputs_dict.
-    - Async output (LLM): result_outputs is a dict like {"output": Future[(out, err)]}.
-      The Future is resolved and the output value returned.
+    Uses _get_fn_value to unwrap single-output dicts to raw values.
     
     Args:
         result_outputs: Either a Future (transform async), or a dict (sync/LLM async)
@@ -131,28 +175,26 @@ def _resolve_fn_dependency(result_outputs, is_async):
     Returns:
         The resolved output value, or None if not found
     """
+    if result_outputs is None:
+        return None
+    
     if is_async:
         # Transform async: result_outputs is a Future that resolves to
         # (outputs_dict, stdout_text, error) tuple
         if isinstance(result_outputs, _futures.Future):
             _fn_outputs, _fn_stdout, _fn_error = result_outputs.result()
             if isinstance(_fn_outputs, dict):
-                _val = _fn_outputs.get("output") or _fn_outputs.get("result")
-                if _val is not None:
-                    return _val
-                return _fn_outputs
-            return _fn_outputs
+                return _get_fn_value(_fn_outputs)
+            return _get_fn_value(_fn_outputs)
         # LLM async: result_outputs is a dict like {"output": Future}
         if isinstance(result_outputs, dict):
             for _key, _val in result_outputs.items():
                 if isinstance(_val, _futures.Future):
                     _llm_output, _llm_error = _val.result()
                     return _llm_output
-    # Sync: regular dict lookup
-    _val = result_outputs.get("output", None)
-    if _val is None:
-        _val = result_outputs.get("result", None)
-    return _val
+            # No Futures found in the dict; fall through to sync extraction
+    # Sync: use _get_fn_value to unwrap single-value dicts
+    return _get_fn_value(result_outputs)
 
 
 def _execute_fn_dependency(source_id, results):
