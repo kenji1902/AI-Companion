@@ -73,11 +73,21 @@ def emit_fn_dependency_block(source_id, fn_name, is_async,
     stmts = []
     safe_id = source_id.replace("-", "_")
     fn_result_var = f"_fn_result_{safe_id}"
+    fn_inputs_var = f"_fn_inputs_{safe_id}"
     
     # Build the "if not in results" body
     exec_body = []
 
-    # Step A: Resolve source's own regular inputs (non-fn handles)
+        # Save consumer's _inputs, then let resolve_inputs_stmts create fresh _inputs
+    # so we don't overwrite the consumer's fn-handle values already in _inputs
+    exec_body.append(
+        ast.Assign(
+            targets=[ast.Name(id=fn_inputs_var, ctx=ast.Store())],
+            value=ast.Name(id="_inputs", ctx=ast.Load()),
+        )
+    )
+
+    # Step A: Resolve source's own regular inputs (non-fn handles) into _inputs
     exec_body.extend(resolve_inputs_stmts(source_id, source_regular_schemas))
 
     # Step B: Recursively resolve source's own fn-handles
@@ -346,7 +356,15 @@ def emit_fn_dependency_block(source_id, fn_name, is_async,
                 ],
                 orelse=[],
             )
+                )
+
+    # Restore consumer's _inputs after source execution
+    exec_body.append(
+        ast.Assign(
+            targets=[ast.Name(id="_inputs", ctx=ast.Store())],
+            value=ast.Name(id=fn_inputs_var, ctx=ast.Load()),
         )
+    )
 
     # Wrap in "if source_id not in results"
     stmts.append(
