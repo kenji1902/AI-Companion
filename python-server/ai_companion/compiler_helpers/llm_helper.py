@@ -3,6 +3,7 @@ LLM helper functions — embedded into compiled pipeline scripts.
 
 Provides Ollama and DeepSeek API calling with tool support,
 message building with variable interpolation.
+Also provides async execution support via concurrent.futures.
 """
 
 import os as _os
@@ -10,6 +11,7 @@ import json as _json
 import re as _re
 import string as _string
 import httpx as _httpx
+import concurrent.futures as _futures
 
 _OLLAMA_BASE = _os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 _DEEPSEEK_API_KEY = _os.getenv("DEEPSEEK_API_KEY", "")
@@ -181,3 +183,45 @@ def _run_llm(
     if model == "deepseek":
         return _call_deepseek(_messages, deepseek_model, tool_configs)
     return _call_ollama(_messages, ollama_model, tool_configs)
+
+
+def _async_run_llm(
+    model,
+    ollama_model,
+    deepseek_model,
+    static_system_prompt,
+    static_user_message,
+    tool_configs,
+    inputs,
+):
+    """
+    Execute _run_llm in a thread pool Future for async operation.
+    Returns a concurrent.futures.Future resolving to (output, error).
+    """
+    _executor = _futures.ThreadPoolExecutor(max_workers=1)
+    _future = _executor.submit(
+        _run_llm,
+        model,
+        ollama_model,
+        deepseek_model,
+        static_system_prompt,
+        static_user_message,
+        tool_configs,
+        inputs,
+    )
+    return _future
+
+
+def _resolve_async_llm_output(outputs_dict):
+    """
+    Resolve any Future values from async LLM calls in an outputs dict.
+    For LLM results, the Future resolves to (output, error) tuple.
+    """
+    _resolved = {}
+    for _key, _val in outputs_dict.items():
+        if isinstance(_val, _futures.Future):
+            _llm_output, _llm_error = _val.result()
+            _resolved[_key] = _llm_output
+        else:
+            _resolved[_key] = _val
+    return _resolved

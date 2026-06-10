@@ -2,11 +2,15 @@ import React from "react";
 import { Handle, Position } from "reactflow";
 
 const OUT_PREFIX = "out-";
+const ASYNC_OUT_PREFIX = "async-out-";
 
 /**
  * Renders:
  *   - Dynamic Handle elements for each output
  *   - The "Outputs" section UI with add/remove/edit rows
+ *
+ * When asyncMode is true, handles use "async-out-<name>" IDs and show "async output" tag.
+ * When asyncMode is false, handles use "out-<name>" IDs and show "output" tag.
  *
  * Handles are rendered inside each row so they auto-align
  * with the row's vertical position — no manual handleTop/gap calculation needed.
@@ -17,7 +21,12 @@ export function DynamicOutputHandles({
   removeOutput,
   updateOutput,
   accentColor = "purple",
+  asyncMode = false,
 }) {
+  const prefix = asyncMode ? ASYNC_OUT_PREFIX : OUT_PREFIX;
+  const tagLabel = asyncMode ? "async output" : "output";
+  const handleClassName = asyncMode ? "async-handle" : "";
+
   return (
     <>
       {/* Outputs section UI with inline handles */}
@@ -40,7 +49,8 @@ export function DynamicOutputHandles({
             <Handle
               type="source"
               position={Position.Right}
-              id={`${OUT_PREFIX}${v.name}`}
+              id={`${prefix}${v.name}`}
+              className={handleClassName}
             />
             <input
               className="node-feature-var-input"
@@ -49,7 +59,7 @@ export function DynamicOutputHandles({
               onBlur={(e) => updateOutput(i, "name", e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && e.target.blur()}
             />
-            <div className="node-feature-output-tag">output</div>
+            <div className="node-feature-output-tag">{tagLabel}</div>
             <button
               className="node-feature-remove-btn"
               onClick={() => removeOutput(i)}
@@ -64,4 +74,4 @@ export function DynamicOutputHandles({
   );
 }
 
-export { OUT_PREFIX };
+export { OUT_PREFIX, ASYNC_OUT_PREFIX };

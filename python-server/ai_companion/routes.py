@@ -146,6 +146,11 @@ async def api_run_flow(request: Request):
             event_queue.put_nowait({"type": "node_start", "data": {"node_id": node_id}})
 
         def on_node_result(result):
+            # Resolve any Future objects in the result before sending
+            # (async mode stores Futures in outputs dict, which aren't JSON-serializable)
+            if "outputs" in result:
+                from .compiler_helpers.transform_helper import _resolve_async_output
+                result["outputs"] = _resolve_async_output(result["outputs"])
             event_queue.put_nowait({"type": "node_result", "data": result})
 
         def on_node_stdout(node_id, line):

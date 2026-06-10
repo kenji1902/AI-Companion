@@ -4,6 +4,8 @@ import { ArrowLeftRight } from "lucide-react";
 import { useNodeMeta } from "./shared/useNodeMeta";
 import { useVariableInputs } from "./features/VariableInputs/useVariableInputs";
 import { VariableInputHandles } from "./features/VariableInputs/VariableInputHandles";
+import { useFunctionInputs } from "./features/FunctionInputs/useFunctionInputs";
+import { FunctionInputHandles } from "./features/FunctionInputs/FunctionInputHandles";
 import { useDynamicOutputs } from "./features/DynamicOutputs/useDynamicOutputs";
 import { DynamicOutputHandles } from "./features/DynamicOutputs/DynamicOutputHandles";
 import { useCodeEditor } from "./features/CodeEditor/useCodeEditor";
@@ -17,6 +19,7 @@ export const executor = {
     const data = node.data || {};
     const variables = data.variables || [];
     const outputs = data.outputs || [];
+    const functionInputs = data.functionInputs || [];
 
     const inputs = {};
     for (const v of variables) {
@@ -32,20 +35,25 @@ export const executor = {
       inputs,
       outputs: outputMap,
       code: data.code || "",
+      asyncMode: data.asyncMode || false,
     };
   },
-  serializeConfig(node) {
+    serializeConfig(node) {
     const data = node.data || {};
     return {
-      inputs: (data.variables || []).reduce((acc, v) => {
-        acc[v.name] = { type: "any", default: v.value || "" };
-        return acc;
-      }, {}),
+      inputs: {
+        ...(data.variables || []).reduce((acc, v) => {
+          acc[v.name] = { type: "any", default: v.value || "" };
+          return acc;
+        }, {}),
+      },
       outputs: (data.outputs || []).reduce((acc, v) => {
         acc[v.name] = { type: "any" };
         return acc;
       }, {}),
       code: data.code || "",
+      asyncMode: data.asyncMode || false,
+      functionInputs: data.functionInputs || [],
     };
   },
   deserializeConfig(config) {
@@ -59,6 +67,8 @@ export const executor = {
       })),
       outputs: Object.keys(outputs).map((name) => ({ name })),
       code: config.code || "",
+      asyncMode: config.asyncMode || false,
+      functionInputs: config.functionInputs || [],
     };
   },
   execute(nodeId, nodeType, nodeLabel, inputs, config, onStdout) {
@@ -83,8 +93,15 @@ export const executor = {
 export default function TransformNode({ data, selected }) {
   const { label, description, executing, openLabelModal, openDescModal } = useNodeMeta(data);
   const inputs = useVariableInputs(data);
+  const fnInputs = useFunctionInputs(data);
   const outputs = useDynamicOutputs(data);
   const code = useCodeEditor(data);
+
+  const asyncMode = data.asyncMode || false;
+
+  const toggleAsync = () => {
+    data.onUpdate?.({ asyncMode: !asyncMode });
+  };
 
   return (
     <div className={`custom-node transform-node ${selected ? "selected" : ""} ${executing ? "executing" : ""}`}>
@@ -97,14 +114,18 @@ export default function TransformNode({ data, selected }) {
         style={{ top: 25 }}
       />
 
-      <HeaderSection icon={ArrowLeftRight} label={label} data={data} openLabelModal={openLabelModal} />
+            <HeaderSection icon={ArrowLeftRight} label={label} data={data} openLabelModal={openLabelModal}
+        asyncMode={asyncMode} onToggleAsync={toggleAsync} />
 
       <div className="node-body node-feature-body">
         <DescriptionSection description={description} onEdit={openDescModal} />
+
         <VariableInputHandles {...inputs} />
-        <DynamicOutputHandles {...outputs} />
+        <FunctionInputHandles {...fnInputs} />
+                <DynamicOutputHandles {...outputs} asyncMode={asyncMode} />
+
         <CodeEditorPreview code={code.code} onOpen={code.openEditor} />
-          </div>
+      </div>
     </div>
   );
 }

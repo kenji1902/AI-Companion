@@ -1,0 +1,1035 @@
+"""
+Pipeline Compiler — translates a graph JSON into an executable Python script.
+
+Uses Python's ast module to build a structured program tree,
+then ast.unparse() to produce valid Python code — no raw string hacking.
+
+Each node type has a corresponding emitter that produces ast.stmt nodes.
+The compiler assembles them into a complete module, including:
+- Shared preamble (imports, helper functions)
+- Branch runner functions (for splitters)
+- Main compiled_flow() function
+- Execution entry point
+"""
+
+import ast
+import os
+from collections import deque
+from .emitters import get_emitter
+from .emitter_wrapper import wrap_node_execution
+from .graph_utils import find_all_reachable_nodes, find_downstream_nodes
+
+
+VAR_PREFIX = "var-"
+
+# Path to compiler helper .py files
+_HELPERS_DIR = os.path.join(os.path.dirname(__file__), "compiler_helpers")
+
+
+def build_node_map(nodes):
+    """Build a dict mapping node_id -> {node, upstream_edges, downstream_edges}."""
+    node_map = {}
+    for node in nodes:
+        node_map[node["id"]] = {
+            "node": node,
+            "upstream_edges": [],
+            "downstream_edges": [],
+        }
+    return node_map
+
+
+def wire_edges(node_map, edges):
+    """Populate upstream/downstream edges for each node."""
+    for edge in edges:
+        src = edge["source"]
+        tgt = edge["target"]
+        if src in node_map:
+            node_map[src]["downstream_edges"].append(edge)
+        if tgt in node_map:
+            node_map[tgt]["upstream_edges"].append(edge)
+
+
+def build_input_schemas(node_map):
+    """
+    Pre-compute input resolution schemas for every node.
+    Returns dict mapping node_id -> list of (source_id, source_key, target_key, is_fallback)
+    
+    For join nodes: if multiple upstream edges map to the same target_key,
+    they are renamed to unique keys (source_id-based suffix) so no data is lost.
+    """
+    input_schemas = {}
+    for nid, entry in node_map.items():
+        schemas = []
+        seen_target_keys = {}
+        for edge in entry["upstream_edges"]:
+            source_id = edge["source"]
+            source_handle = edge.get("sourceHandle")
+            target_handle = edge.get("targetHandle", "")
+            if target_handle and target_handle.startswith(VAR_PREFIX):
+                target_key = target_handle[len(VAR_PREFIX):]
+            else:
+                target_key = target_handle or "default-input"
+            
+            # Deduplicate target keys (when multiple branches connect to same join input)
+            if target_key in seen_target_keys:
+                seen_target_keys[target_key] += 1
+                target_key = f"{target_key}_from_{source_id.replace('-', '_')}"
+            else:
+                seen_target_keys[target_key] = 1
+            
+            schemas.append((source_id, source_handle or "output", target_key, False))
+
+        if entry["node"].get("type") == "joinNode":
+            for edge in entry["upstream_edges"]:
+                source_id = edge["source"]
+                already_has = any(s[0] == source_id and not s[3] for s in schemas)
+                if not already_has:
+                    schemas.append((source_id, None, f"branch_{source_id}", True))
+
+        input_schemas[nid] = schemas
+    return input_schemas
+
+
+def topological_sort_of_set(node_ids, node_map):
+    """Topological sort a set of node IDs using Kahn's algorithm. Returns dependency-first order."""
+    node_ids_set = set(node_ids)
+    in_degree = {}
+    for nid in node_ids_set:
+        in_degree[nid] = 0
+    for nid in node_ids_set:
+        entry = node_map.get(nid)
+        if entry:
+            for edge in entry["upstream_edges"]:
+                if edge["source"] in node_ids_set:
+                    in_degree[nid] += 1
+
+    queue = deque(nid for nid, deg in in_degree.items() if deg == 0)
+    order = []
+    while queue:
+        nid = queue.popleft()
+        order.append(nid)
+        entry = node_map.get(nid)
+        if entry:
+            for edge in entry["downstream_edges"]:
+                tgt = edge["target"]
+                if tgt in node_ids_set:
+                    in_degree[tgt] -= 1
+                    if in_degree[tgt] == 0:
+                        queue.append(tgt)
+    return order
+
+
+def _identify_splitters(node_map):
+    """Return set of splitter node IDs."""
+    return {nid for nid, entry in node_map.items()
+            if entry["node"].get("type") == "splitterNode"}
+
+
+def collect_branch_nodes(start_id, node_map, exclude_splitters=None, stop_at_join=True):
+    """
+    Walk forward from start_id, collecting all nodes in this branch.
+    If stop_at_join is True (default), join nodes are included but their
+    downstream is NOT traversed (since only one branch thread continues
+    past the join).
+    
+    For nested splitters: the splitter node itself is included (so its code
+    can be emitted to spawn sub-branch threads), but its downstream is not
+    traversed (handled by separate sub-branch functions).
+    """
+    if exclude_splitters is None:
+        exclude_splitters = set()
+    reachable = set()
+    queue = deque([start_id])
+    while queue:
+        nid = queue.popleft()
+        if nid in reachable:
+            continue
+        entry = node_map.get(nid)
+        if not entry:
+            continue
+        ntype = entry["node"].get("type")
+        if ntype == "splitterNode":
+            # Include splitter node so its code gets emitted,
+            # but don't traverse downstream (handled by sub-branch functions)
+            reachable.add(nid)
+            continue
+        if stop_at_join and ntype == "joinNode":
+            # Include join node but don't traverse downstream
+            reachable.add(nid)
+            continue
+        reachable.add(nid)
+        for edge in entry["downstream_edges"]:
+            tgt = edge["target"]
+            if tgt not in reachable:
+                queue.append(tgt)
+    if exclude_splitters:
+        reachable -= exclude_splitters
+    return topological_sort_of_set(reachable, node_map)
+
+
+class PipelineCompiler:
+    """
+    Compiles a graph JSON into an executable Python script using Python's ast module.
+
+    Usage:
+        compiler = PipelineCompiler()
+        script = compiler.compile(start_node_id, nodes, edges)
+        exec(script)
+    """
+
+    def compile(self, start_node_id: str, nodes: list, edges: list,
+                options: dict = None) -> str:
+        """
+        Compile the graph into a Python script.
+
+        Args:
+            start_node_id: The terminal node to start from
+            nodes: List of node dicts
+            edges: List of edge dicts
+            options: dict with optional keys
+
+        Returns:
+            str: A complete Python script that, when executed, runs the flow
+        """
+        if options is None:
+            options = {}
+
+        node_map = build_node_map(nodes)
+        wire_edges(node_map, edges)
+        input_schemas = build_input_schemas(node_map)
+        splitter_nodes = _identify_splitters(node_map)
+
+        all_reachable = find_all_reachable_nodes(start_node_id, node_map)
+        all_order = topological_sort_of_set(all_reachable, node_map)
+
+        # Split into parent plan (nodes before splitters or not in any branch)
+        # and branch nodes (everything downstream of a splitter, up to and including joins).
+        #
+        # IMPORTANT: Nodes downstream of joins are NOT collected by collect_branch_nodes
+        # (stop_at_join=True), but they must still be excluded from the parent plan
+        # because the single branch thread that executes the join also continues
+        # downstream. So we explicitly add all nodes reachable from each join.
+        branch_nodes_set = set()
+        for sid in splitter_nodes:
+            entry = node_map.get(sid)
+            if entry:
+                for edge in entry["downstream_edges"]:
+                    branch_subnodes = collect_branch_nodes(edge["target"], node_map, {sid}, stop_at_join=True)
+                    branch_nodes_set.update(branch_subnodes)
+
+        # Also add nodes downstream of joins (they're handled by the executing branch thread)
+        for nid, entry in node_map.items():
+            if entry["node"].get("type") == "joinNode":
+                down_set = find_downstream_nodes(nid, node_map)
+                down_set.discard(nid)  # exclude the join itself
+                branch_nodes_set.update(down_set)
+
+        parent_order = [nid for nid in all_order if nid not in branch_nodes_set]
+
+        # Build the AST module
+        module = ast.Module(body=[], type_ignores=[])
+
+        # Add docstring and module-level imports
+        module.body.append(
+            ast.Expr(value=ast.Constant("Compiled pipeline - auto-generated by PipelineCompiler."))
+        )
+        module.body.append(ast.Expr(value=ast.Constant("Do not edit directly.")))
+
+        # Module-level imports
+        module.body.append(ast.Import(names=[ast.alias(name="json", asname=None)]))
+        if splitter_nodes:
+            module.body.append(ast.Import(names=[ast.alias(name="threading", asname=None)]))
+
+        # --- Preamble: helper functions ---
+        # We add these as raw source via exec() compilation trick.
+        # Actually, the cleanest approach: parse the helper source strings
+        # into AST and add them to the module.
+        self._add_helper_functions(module)
+
+        # --- Build the main compiled_flow function ---
+        main_func_stmts = []
+
+        # results and callbacks defaults
+        main_func_stmts.append(
+            ast.If(
+                test=ast.Compare(
+                    left=ast.Name(id="results", ctx=ast.Load()),
+                    ops=[ast.Is()],
+                    comparators=[ast.Constant(None)],
+                ),
+                body=[
+                    ast.Assign(
+                        targets=[ast.Name(id="results", ctx=ast.Store())],
+                        value=ast.Dict(keys=[], values=[]),
+                    )
+                ],
+                orelse=[],
+            )
+        )
+        main_func_stmts.append(
+            ast.If(
+                test=ast.Compare(
+                    left=ast.Name(id="_callbacks", ctx=ast.Load()),
+                    ops=[ast.Is()],
+                    comparators=[ast.Constant(None)],
+                ),
+                body=[
+                    ast.Assign(
+                        targets=[ast.Name(id="_callbacks", ctx=ast.Store())],
+                        value=ast.Dict(keys=[], values=[]),
+                    )
+                ],
+                orelse=[],
+            )
+        )
+
+        # skip_map and cache from options, or passed as function args
+        # (compiled_flow accepts skip_map and cache as optional params,
+        #  so they can be passed from the outside instead of hardcoded)
+        main_func_stmts.append(
+            ast.If(
+                test=ast.Compare(
+                    left=ast.Name(id="skip_map", ctx=ast.Load()),
+                    ops=[ast.Is()],
+                    comparators=[ast.Constant(None)],
+                ),
+                body=[
+                    ast.Assign(
+                        targets=[ast.Name(id="skip_map", ctx=ast.Store())],
+                        value=ast.Constant(options.get("skip_map", {})),
+                    )
+                ],
+                orelse=[],
+            )
+        )
+        main_func_stmts.append(
+            ast.If(
+                test=ast.Compare(
+                    left=ast.Name(id="cache", ctx=ast.Load()),
+                    ops=[ast.Is()],
+                    comparators=[ast.Constant(None)],
+                ),
+                body=[
+                    ast.Assign(
+                        targets=[ast.Name(id="cache", ctx=ast.Store())],
+                        value=ast.Constant(options.get("cache", {})),
+                    )
+                ],
+                orelse=[],
+            )
+        )
+
+        # Reset join synchronization state for this invocation
+        # This ensures multiple calls to compiled_flow() don't leak state between runs
+        join_ids = [nid for nid in all_order if node_map.get(nid, {}).get("node", {}).get("type") == "joinNode"]
+        if join_ids:
+            main_func_stmts.append(
+                ast.Expr(
+                    value=ast.Call(
+                        func=ast.Name(id="_reset_join_state", ctx=ast.Load()),
+                        args=[ast.List(elts=[ast.Constant(jid) for jid in join_ids], ctx=ast.Load())],
+                        keywords=[],
+                    ),
+                )
+            )
+
+        # Track all spawned branch threads
+        if splitter_nodes:
+            main_func_stmts.append(
+                ast.Assign(
+                    targets=[ast.Name(id="_all_branch_threads", ctx=ast.Store())],
+                    value=ast.List(elts=[], ctx=ast.Load()),
+                )
+            )
+
+        # Pre-populate from cache
+        main_func_stmts.append(
+            ast.For(
+                target=ast.Tuple(
+                    elts=[ast.Name(id="_cid", ctx=ast.Store()), ast.Name(id="_cached", ctx=ast.Store())],
+                    ctx=ast.Store(),
+                ),
+                iter=ast.Call(
+                    func=ast.Attribute(
+                        value=ast.Name(id="cache", ctx=ast.Load()),
+                        attr="items",
+                        ctx=ast.Load(),
+                    ),
+                    args=[],
+                    keywords=[],
+                ),
+                body=[
+                    ast.If(
+                        test=ast.Compare(
+                            left=ast.Name(id="_cid", ctx=ast.Load()),
+                            ops=[ast.NotIn()],
+                            comparators=[ast.Name(id="results", ctx=ast.Load())],
+                        ),
+                        body=[
+                            ast.Assign(
+                                targets=[
+                                    ast.Subscript(
+                                        value=ast.Name(id="results", ctx=ast.Store()),
+                                        slice=ast.Name(id="_cid", ctx=ast.Load()),
+                                        ctx=ast.Store(),
+                                    )
+                                ],
+                                value=ast.Call(
+                                    func=ast.Name(id="dict", ctx=ast.Load()),
+                                    args=[ast.Name(id="_cached", ctx=ast.Load())],
+                                    keywords=[ast.keyword(arg=None, value=ast.Dict(
+                                        keys=[ast.Constant("_cached")],
+                                        values=[ast.Constant(True)],
+                                    ))],
+                                ),
+                            )
+                        ],
+                        orelse=[],
+                    )
+                ],
+                orelse=[],
+            )
+        )
+
+        # Emit parent order nodes
+        for nid in parent_order:
+            entry = node_map.get(nid)
+            if not entry:
+                continue
+            node = entry["node"]
+            ntype = node.get("type")
+
+            config = node.get("config", {})
+            schemas = input_schemas.get(nid, [])
+            node_label = node.get("data", {}).get("label", ntype)
+
+            if ntype == "splitterNode":
+                # Splitter uses _build_splitter_body which wraps emitter + adds thread spawning
+                node_stmts = self._build_splitter_body(
+                    nid, entry, node, input_schemas, node_map, splitter_nodes
+                )
+            else:
+                # Add skip check (no return/continue - just skip the execution block)
+                skip_body = [
+                    ast.Assign(
+                        targets=[
+                            ast.Subscript(
+                                value=ast.Name(id="results", ctx=ast.Store()),
+                                slice=ast.Constant(nid),
+                                ctx=ast.Store(),
+                            )
+                        ],
+                        value=ast.Dict(
+                            keys=[
+                                ast.Constant("node_id"), ast.Constant("node_type"),
+                                ast.Constant("node_label"), ast.Constant("outputs"),
+                                ast.Constant("execution_log"), ast.Constant("error"),
+                                ast.Constant("_skipped"),
+                            ],
+                            values=[
+                                ast.Constant(nid), ast.Constant(ntype),
+                                ast.Constant(node_label),
+                                ast.Dict(keys=[], values=[]),
+                                ast.Dict(keys=[], values=[]),
+                                ast.Constant(None), ast.Constant(True),
+                            ],
+                        ),
+                    ),
+                ]
+                # Use the unified wrapper for skip/cache/callback/emitter
+                emitter = get_emitter(ntype)
+                exec_stmts = wrap_node_execution(nid, ntype, node, schemas, config, emitter)
+                # Combine: if skip_map.get(id): skip else: exec...
+                node_stmts = [
+                    ast.If(
+                        test=ast.Call(
+                            func=ast.Attribute(
+                                value=ast.Name(id="skip_map", ctx=ast.Load()),
+                                attr="get",
+                                ctx=ast.Load(),
+                            ),
+                            args=[ast.Constant(nid)],
+                            keywords=[],
+                        ),
+                        body=skip_body,
+                        orelse=exec_stmts,
+                    )
+                ]
+
+            main_func_stmts.extend(node_stmts)
+
+        # Build branch runner functions (added to module, not inside compiled_flow)
+        self._add_branch_functions(module, splitter_nodes, node_map, input_schemas)
+
+        # Wait for all branch threads to complete before returning
+        # This ensures the final results dict contains all node outputs
+        # before compiled_flow() returns to its caller.
+        if splitter_nodes:
+            # thread.join() all tracked threads
+            main_func_stmts.append(
+                ast.For(
+                    target=ast.Name(id="_t", ctx=ast.Store()),
+                    iter=ast.Name(id="_all_branch_threads", ctx=ast.Load()),
+                    body=[
+                        ast.Expr(
+                            value=ast.Call(
+                                func=ast.Attribute(
+                                    value=ast.Name(id="_t", ctx=ast.Load()),
+                                    attr="join",
+                                    ctx=ast.Load(),
+                                ),
+                                args=[],
+                                keywords=[],
+                            ),
+                        )
+                    ],
+                    orelse=[],
+                )
+            )
+
+        # Return results
+        main_func_stmts.append(
+            ast.Return(value=ast.Name(id="results", ctx=ast.Load()))
+        )
+
+        # Create the compiled_flow function definition
+        compiled_flow_func = ast.FunctionDef(
+            name="compiled_flow",
+            args=ast.arguments(
+                posonlyargs=[],
+                args=[
+                    ast.arg(arg="results", annotation=None),
+                    ast.arg(arg="_callbacks", annotation=None),
+                    ast.arg(arg="skip_map", annotation=None),
+                    ast.arg(arg="cache", annotation=None),
+                ],
+                vararg=None,
+                kwonlyargs=[],
+                kw_defaults=[],
+                kwarg=None,
+                defaults=[ast.Constant(None), ast.Constant(None), ast.Constant(None), ast.Constant(None)],
+            ),
+            body=main_func_stmts,
+            decorator_list=[],
+            returns=None,
+        )
+        module.body.append(compiled_flow_func)
+
+        # Add execution entry point
+        if_stmt = ast.If(
+            test=ast.Compare(
+                left=ast.Name(id="__name__", ctx=ast.Load()),
+                ops=[ast.Eq()],
+                comparators=[ast.Constant("__main__")],
+            ),
+            body=[
+                ast.Assign(
+                    targets=[ast.Name(id="_results", ctx=ast.Store())],
+                    value=ast.Call(
+                        func=ast.Name(id="compiled_flow", ctx=ast.Load()),
+                        args=[],
+                        keywords=[],
+                    ),
+                ),
+                ast.Expr(
+                    value=ast.Call(
+                        func=ast.Name(id="print", ctx=ast.Load()),
+                        args=[
+                            ast.Call(
+                                func=ast.Attribute(
+                                    value=ast.Name(id="json", ctx=ast.Load()),
+                                    attr="dumps",
+                                    ctx=ast.Load(),
+                                ),
+                                args=[
+                                    ast.Name(id="_results", ctx=ast.Load()),
+                                ],
+                                keywords=[
+                                    ast.keyword(arg="indent", value=ast.Constant(2)),
+                                    ast.keyword(arg="default", value=ast.Name(id="str", ctx=ast.Load())),
+                                ],
+                            )
+                        ],
+                        keywords=[],
+                    )
+                ),
+            ],
+            orelse=[],
+        )
+        module.body.append(if_stmt)
+
+        # Fix missing line number / column offset info on all AST nodes
+        ast.fix_missing_locations(module)
+
+        # Unparse to string
+        return ast.unparse(module)
+
+    def _add_helper_functions(self, module):
+        """Read helper .py files and inject their AST into the module body."""
+        helper_files = [
+            "transform_helper.py",
+            "llm_helper.py",
+            "join_helper.py",
+        ]
+        for filename in helper_files:
+            filepath = os.path.join(_HELPERS_DIR, filename)
+            with open(filepath, "r", encoding="utf-8") as f:
+                source = f.read()
+            helper_ast = ast.parse(source, filename=filepath)
+            module.body.extend(helper_ast.body)
+
+    def _build_splitter_thread_spawn(self, nid, entry, thread_tracker_name):
+        """Build only the thread-spawning AST statements for a splitter.
+        
+        Does NOT include the splitter emitter code (assumes that's already handled
+        by wrap_node_execution or _build_splitter_body).
+        
+        Returns list[ast.stmt] for thread creation, start, and tracking.
+        """
+        stmts = []
+        safe_nid = nid.replace("-", "_")
+
+        for edge in entry["downstream_edges"]:
+            branch_start = edge["target"]
+            safe_branch = branch_start.replace("-", "_")
+            func_name = f"_run_branch_{safe_nid}_{safe_branch}"
+
+            stmts.append(
+                ast.Assign(
+                    targets=[ast.Name(id="_t", ctx=ast.Store())],
+                    value=ast.Call(
+                        func=ast.Attribute(
+                            value=ast.Name(id="threading", ctx=ast.Load()),
+                            attr="Thread",
+                            ctx=ast.Load(),
+                        ),
+                        args=[],
+                        keywords=[
+                            ast.keyword(arg="target", value=ast.Name(id=func_name, ctx=ast.Load())),
+                            ast.keyword(arg="args", value=ast.Tuple(
+                                elts=[
+                                    ast.Name(id="results", ctx=ast.Load()),
+                                    ast.Name(id="_callbacks", ctx=ast.Load()),
+                                    ast.Name(id="skip_map", ctx=ast.Load()),
+                                    ast.Name(id="cache", ctx=ast.Load()),
+                                ],
+                                ctx=ast.Load(),
+                            )),
+                            ast.keyword(arg="daemon", value=ast.Constant(True)),
+                        ],
+                    ),
+                )
+            )
+            stmts.append(
+                ast.Expr(
+                    value=ast.Call(
+                        func=ast.Attribute(
+                            value=ast.Name(id="_t", ctx=ast.Load()),
+                            attr="start",
+                            ctx=ast.Load(),
+                        ),
+                        args=[],
+                        keywords=[],
+                    ),
+                )
+            )
+            stmts.append(
+                ast.Expr(
+                    value=ast.Call(
+                        func=ast.Attribute(
+                            value=ast.Name(id=thread_tracker_name, ctx=ast.Load()),
+                            attr="append",
+                            ctx=ast.Load(),
+                        ),
+                        args=[ast.Name(id="_t", ctx=ast.Load())],
+                        keywords=[],
+                    ),
+                )
+            )
+
+        return stmts
+
+    def _build_splitter_body(self, nid, entry, node, input_schemas, node_map, splitter_nodes,
+                            thread_tracker_name="_all_branch_threads"):
+        """Build AST statements for a splitter node: execute splitter then spawn branch threads.
+        
+        Branches are spawned as daemon threads and run independently. The parent plan
+        continues immediately without waiting for branch threads to finish.
+        Join nodes within branches handle synchronization via _join_sync barrier.
+        
+        Args:
+            thread_tracker_name: Name of the list variable to track spawned threads.
+                                 Defaults to "_all_branch_threads" (top-level compiled_flow).
+                                 Can be set to a different name for nested splitters.
+        """
+        stmts = []
+
+        config = node.get("config", {})
+        schemas = input_schemas.get(nid, [])
+        emitter = get_emitter("splitterNode")
+
+        if emitter:
+            emitted = emitter.emit(nid, node, schemas, config)
+            stmts.extend(emitted)
+        else:
+            stmts.append(
+                ast.Assign(
+                    targets=[
+                        ast.Subscript(
+                            value=ast.Name(id="results", ctx=ast.Store()),
+                            slice=ast.Constant(nid),
+                            ctx=ast.Store(),
+                        )
+                    ],
+                    value=ast.Dict(
+                        keys=[ast.Constant("error")],
+                        values=[ast.Constant("No emitter for splitterNode")],
+                    ),
+                )
+            )
+            return stmts
+
+        # Add thread spawning
+        stmts.extend(self._build_splitter_thread_spawn(nid, entry, thread_tracker_name))
+
+        return stmts
+
+    def _add_branch_functions(self, module, splitter_nodes, node_map, input_schemas):
+        """Add branch runner functions to the module as module-level FunctionDefs.
+        
+        Each branch function is a fully independent thread that executes nodes
+        downstream of a splitter. Join nodes within branches use a synchronized
+        barrier: all upstream branches must arrive at the join before it executes,
+        and only the last branch to arrive actually runs the join code.
+        
+        For join nodes with ref_count > 1, non-executing threads return immediately.
+        Only the executing thread continues with nodes downstream of the join.
+        
+        Uses wrap_node_execution for non-join/non-splitter nodes, reducing duplication.
+        """
+        from .emitter_wrapper import build_skip_return_block
+        
+        # Pre-compute join ref counts (number of upstream sources for each join)
+        # and the downstream nodes after each join
+        join_ref_counts = {}
+        join_downstream_nodes = {}  # join_id -> list of downstream node IDs
+        for nid, entry in node_map.items():
+            if entry["node"].get("type") == "joinNode":
+                upstream_sources = set()
+                for edge in entry["upstream_edges"]:
+                    upstream_sources.add(edge["source"])
+                join_ref_counts[nid] = len(upstream_sources)
+                # Get nodes downstream of this join (excluding the join itself)
+                downstream = find_downstream_nodes(nid, node_map)
+                downstream.discard(nid)
+                # Topologically sort so they execute in correct dependency order
+                join_downstream_nodes[nid] = topological_sort_of_set(downstream, node_map)
+
+        for sid in splitter_nodes:
+            entry = node_map.get(sid)
+            if not entry:
+                continue
+
+            for edge in entry["downstream_edges"]:
+                branch_start = edge["target"]
+                branch_nodes = collect_branch_nodes(branch_start, node_map, {sid})
+                safe_sid = sid.replace("-", "_")
+                safe_branch = branch_start.replace("-", "_")
+                func_name = f"_run_branch_{safe_sid}_{safe_branch}"
+
+                func_body = []
+
+                # Create a local thread tracker for nested splitters within this branch
+                func_body.append(
+                    ast.Assign(
+                        targets=[ast.Name(id="_all_branch_threads", ctx=ast.Store())],
+                        value=ast.List(elts=[], ctx=ast.Load()),
+                    )
+                )
+
+                # Collect node execution statements into a try block.
+                # The finally block joins sub-branch threads to prevent deadlocks:
+                # if any node raises an exception, the thread still joins all nested
+                # threads before exiting, so _join_sync barriers don't hang.
+                try_body = []
+
+                for bnid in branch_nodes:
+                    node_entry = node_map.get(bnid)
+                    if not node_entry:
+                        continue
+                    bnode = node_entry["node"]
+                    bntype = bnode.get("type")
+
+                    if bntype == "joinNode":
+                        ref_count = join_ref_counts.get(bnid, 0)
+                        
+                        if ref_count > 1:
+                            # Skip check before _join_sync: if join is skipped, return immediately
+                            skip_block = build_skip_return_block(bnid, bntype, bnode)
+                            try_body.append(
+                                ast.If(
+                                    test=ast.Call(
+                                        func=ast.Attribute(
+                                            value=ast.Name(id="skip_map", ctx=ast.Load()),
+                                            attr="get",
+                                            ctx=ast.Load(),
+                                        ),
+                                        args=[ast.Constant(bnid)],
+                                        keywords=[],
+                                    ),
+                                    body=skip_block,
+                                    orelse=[],
+                                )
+                            )
+
+                            # Build the join execution block (without sync - sync added separately)
+                            join_exec_body = self._build_join_execution_stmts(
+                                bnid, bnode, input_schemas.get(bnid, []),
+                                bnode.get("config", {})
+                            )
+
+                            # Add downstream nodes after join (only for executing thread)
+                            down_ids = join_downstream_nodes.get(bnid, [])
+                            
+                            # Identify nodes downstream of splitters within the join's
+                            # downstream region - handled by sub-branch threads
+                            splitter_downstream_set = set()
+                            for dnid in down_ids:
+                                dn_entry_check = node_map.get(dnid)
+                                if dn_entry_check and dn_entry_check["node"].get("type") == "splitterNode":
+                                    sd_set = find_downstream_nodes(dnid, node_map)
+                                    sd_set.discard(dnid)
+                                    splitter_downstream_set.update(sd_set)
+                            
+                            for dnid in down_ids:
+                                if dnid in branch_nodes:
+                                    continue
+                                if dnid in splitter_downstream_set:
+                                    continue
+                                dn_entry = node_map.get(dnid)
+                                if not dn_entry:
+                                    continue
+                                dn_node = dn_entry["node"]
+                                dn_type = dn_node.get("type")
+                                dn_config = dn_node.get("config", {})
+                                dn_schemas = input_schemas.get(dnid, [])
+                                
+                                if dn_type == "splitterNode":
+                                    # Splitter inside join's downstream: wrap_node_execution handles
+                                    # skip/cache/callback/emitter, then add thread spawning
+                                    dn_emitter = get_emitter(dn_type)
+                                    join_exec_body.extend(
+                                        wrap_node_execution(dnid, dn_type, dn_node, dn_schemas, dn_config, dn_emitter)
+                                    )
+                                    join_exec_body.extend(
+                                        self._build_splitter_thread_spawn(dnid, dn_entry, "_all_branch_threads")
+                                    )
+                                else:
+                                    # Use unified wrapper for downstream nodes
+                                    dn_emitter = get_emitter(dn_type)
+                                    join_exec_body.extend(
+                                        wrap_node_execution(dnid, dn_type, dn_node, dn_schemas, dn_config, dn_emitter)
+                                    )
+
+                            # Wrap join sync + execution in a nested try/finally so that
+                            # _join_sync is ALWAYS called via the finally, even if
+                            # the join execution or downstream nodes raise an exception.
+                            # This prevents other waiting threads from hanging.
+                            # Use a flag to ensure sync is only called once.
+                            join_wrapper_body = [
+                                ast.Assign(
+                                    targets=[ast.Name(id="_sync_called", ctx=ast.Store())],
+                                    value=ast.Constant(False),
+                                ),
+                                ast.Try(
+                                    body=[
+                                        # Multi-source join: use sync barrier.
+                                        # Only the last thread executes join + downstream.
+                                        ast.Assign(
+                                            targets=[ast.Name(id="_should_execute", ctx=ast.Store())],
+                                            value=ast.Call(
+                                                func=ast.Name(id="_join_sync", ctx=ast.Load()),
+                                                args=[
+                                                    ast.Constant(bnid),
+                                                    ast.Constant(ref_count),
+                                                ],
+                                                keywords=[ast.keyword(arg="timeout", value=ast.Constant(300))],
+                                            ),
+                                        ),
+                                        ast.Assign(
+                                            targets=[ast.Name(id="_sync_called", ctx=ast.Store())],
+                                            value=ast.Constant(True),
+                                        ),
+                                        # If block: executing thread runs join + downstream
+                                        ast.If(
+                                            test=ast.Name(id="_should_execute", ctx=ast.Load()),
+                                            body=join_exec_body,
+                                            orelse=[ast.Return(value=ast.Constant(None))],
+                                        ),
+                                    ],
+                                    handlers=[],
+                                    orelse=[],
+                                    finalbody=[
+                                        # If _join_sync was not called (e.g. exception before it),
+                                        # call it in finally to unblock other threads.
+                                        # The call's return value doesn't matter since this thread
+                                        # is about to die from the original exception.
+                                        ast.If(
+                                            test=ast.UnaryOp(
+                                                op=ast.Not(),
+                                                operand=ast.Name(id="_sync_called", ctx=ast.Load()),
+                                            ),
+                                            body=[
+                                                ast.Expr(
+                                                    value=ast.Call(
+                                                        func=ast.Name(id="_join_sync", ctx=ast.Load()),
+                                                        args=[
+                                                            ast.Constant(bnid),
+                                                            ast.Constant(ref_count),
+                                                        ],
+                                                        keywords=[ast.keyword(arg="timeout", value=ast.Constant(30))],
+                                                    ),
+                                                ),
+                                            ],
+                                            orelse=[],
+                                        ),
+                                    ],
+                                ),
+                            ]
+                            try_body.extend(join_wrapper_body)
+                        else:
+                            # Single-source join: no sync needed
+                            config = bnode.get("config", {})
+                            schemas = input_schemas.get(bnid, [])
+                            emitter = get_emitter(bntype)
+                            if emitter:
+                                try_body.extend(emitter.emit(bnid, bnode, schemas, config))
+                    else:
+                        # Non-join node: use unified wrapper
+                        config = bnode.get("config", {})
+                        schemas = input_schemas.get(bnid, [])
+                        emitter = get_emitter(bntype)
+                        try_body.extend(
+                            wrap_node_execution(bnid, bntype, bnode, schemas, config, emitter)
+                        )
+
+                        # If this is a nested splitter, add thread spawning after the node execution
+                        if bntype == "splitterNode":
+                            try_body.extend(
+                                self._build_splitter_thread_spawn(bnid, node_entry, "_all_branch_threads")
+                            )
+
+                # Wrap the execution body in try/finally to protect against deadlocks.
+                # The finally block joins any nested sub-branch threads so that even
+                # if a node raises an exception, the thread doesn't exit without
+                # waiting for its children, which would hang _join_sync barriers.
+                finally_body = [
+                    ast.For(
+                        target=ast.Name(id="_t", ctx=ast.Store()),
+                        iter=ast.Name(id="_all_branch_threads", ctx=ast.Load()),
+                        body=[
+                            ast.Expr(
+                                value=ast.Call(
+                                    func=ast.Attribute(
+                                        value=ast.Name(id="_t", ctx=ast.Load()),
+                                        attr="join",
+                                        ctx=ast.Load(),
+                                    ),
+                                    args=[],
+                                    keywords=[],
+                                ),
+                            )
+                        ],
+                        orelse=[],
+                    )
+                ]
+                func_body.append(
+                    ast.Try(
+                        body=try_body,
+                        handlers=[],
+                        orelse=[],
+                        finalbody=finally_body,
+                    )
+                )
+
+                # Create the function definition
+                func_def = ast.FunctionDef(
+                    name=func_name,
+                    args=ast.arguments(
+                        posonlyargs=[],
+                        args=[
+                            ast.arg(arg="results", annotation=None),
+                            ast.arg(arg="_callbacks", annotation=None),
+                            ast.arg(arg="skip_map", annotation=None),
+                            ast.arg(arg="cache", annotation=None),
+                        ],
+                        vararg=None,
+                        kwonlyargs=[],
+                        kw_defaults=[],
+                        kwarg=None,
+                        defaults=[],
+                    ),
+                    body=func_body,
+                    decorator_list=[],
+                    returns=None,
+                )
+                module.body.append(func_def)
+
+    def _build_join_execution_stmts(self, bnid, bnode, schemas, config):
+        """
+        Build AST statements for executing a join node.
+        Used in branch functions where the join emitter code runs.
+        Includes the on_node_start callback inside the execution block
+        so it only fires for the thread that actually executes the join.
+        Returns a list of ast.stmt.
+        """
+        emitter = get_emitter("joinNode")
+        stmts = []
+        # Emit on_node_start inside the execution block
+        stmts.append(
+            ast.If(
+                test=ast.Call(
+                    func=ast.Attribute(
+                        value=ast.Name(id="_callbacks", ctx=ast.Load()),
+                        attr="get",
+                        ctx=ast.Load(),
+                    ),
+                    args=[ast.Constant("on_node_start")],
+                    keywords=[],
+                ),
+                body=[
+                    ast.Expr(
+                        value=ast.Call(
+                            func=ast.Subscript(
+                                value=ast.Name(id="_callbacks", ctx=ast.Load()),
+                                slice=ast.Constant("on_node_start"),
+                                ctx=ast.Load(),
+                            ),
+                            args=[ast.Constant(bnid)],
+                            keywords=[],
+                        )
+                    )
+                ],
+                orelse=[],
+            )
+        )
+        if emitter:
+            stmts.extend(emitter.emit(bnid, bnode, schemas, config))
+        else:
+            stmts.append(
+                ast.Assign(
+                    targets=[
+                        ast.Subscript(
+                            value=ast.Name(id="results", ctx=ast.Store()),
+                            slice=ast.Constant(bnid),
+                            ctx=ast.Store(),
+                        )
+                    ],
+                    value=ast.Dict(
+                        keys=[ast.Constant("error")],
+                        values=[ast.Constant(f"No emitter for joinNode")],
+                    ),
+                )
+            )
+        return stmts
+

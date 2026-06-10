@@ -1,15 +1,17 @@
 import React from "react";
-import { Bot } from "lucide-react";
+import { Bot, Zap } from "lucide-react";
 import { Handle, Position } from "reactflow";
 import { useNodeMeta } from "./shared/useNodeMeta";
 import { DescriptionSection } from "./features/Description/DescriptionSection";
 import { HeaderSection } from "./features/Header/HeaderSection";
 import { VariableInputHandles } from "./features/VariableInputs/VariableInputHandles";
 import { useVariableInputs } from "./features/VariableInputs/useVariableInputs";
+import { FunctionInputHandles } from "./features/FunctionInputs/FunctionInputHandles";
+import { useFunctionInputs } from "./features/FunctionInputs/useFunctionInputs";
 import { executeNode } from "../services/api";
 
 export const executor = {
-  buildConfig(node) {
+    buildConfig(node) {
     const data = node.data || {};
     return {
       inputs: {
@@ -26,6 +28,7 @@ export const executor = {
       systemPrompt: data.systemPrompt || "",
       userMessage: data.userMessage || "",
       tools: data.tools || {},
+      asyncMode: data.asyncMode || false,
     };
   },
   serializeConfig(node) {
@@ -45,6 +48,8 @@ export const executor = {
       systemPrompt: data.systemPrompt || "",
       userMessage: data.userMessage || "",
       tools: data.tools || {},
+      asyncMode: data.asyncMode || false,
+      functionInputs: data.functionInputs || [],
     };
   },
     deserializeConfig(config) {
@@ -64,6 +69,8 @@ export const executor = {
       userMessage: config.userMessage || "",
       tools: config.tools || {},
       variables: variables.length > 0 ? variables : undefined,
+      asyncMode: config.asyncMode || false,
+      functionInputs: config.functionInputs || [],
     };
   },
   execute(nodeId, nodeType, nodeLabel, inputs, config, onStdout) {
@@ -111,8 +118,14 @@ export default function LlmNode({ data, selected }) {
   const userMessage = data.userMessage || "";
   const tools = data.tools || {};
   const inputs = useVariableInputs(data);
+  const fnInputs = useFunctionInputs(data);
+  const asyncMode = data.asyncMode || false;
 
   const update = (changes) => data.onUpdate?.({ ...data, ...changes });
+
+  const toggleAsync = () => {
+    update({ asyncMode: !asyncMode });
+  };
 
   const addTool = () => {
     const name = `tool${Object.keys(tools).length + 1}`;
@@ -166,13 +179,15 @@ export default function LlmNode({ data, selected }) {
 
   return (
     <div className={`custom-node llm-node ${selected ? "selected" : ""} ${executing ? "executing" : ""}`}>
-      <HeaderSection icon={Bot} label={label} data={data} openLabelModal={openLabelModal} />
+            <HeaderSection icon={Bot} label={label} data={data} openLabelModal={openLabelModal}
+        asyncMode={asyncMode} onToggleAsync={toggleAsync} />
 
       <div className="node-body node-feature-body">
-                <DescriptionSection description={description} onEdit={openDescModal} />
+        <DescriptionSection description={description} onEdit={openDescModal} />
 
-        {/* Variable inputs — same as transform node */}
+                {/* Variable inputs — same as transform node */}
         <VariableInputHandles {...inputs} />
+        <FunctionInputHandles {...fnInputs} />
 
         {/* Model selector */}
         <div className="node-feature-section">
@@ -228,7 +243,8 @@ export default function LlmNode({ data, selected }) {
             <Handle
               type="source"
               position={Position.Right}
-              id="output"
+              id={asyncMode ? "output-async" : "output"}
+              className={asyncMode ? "async-handle" : ""}
             />
           </div>
         </div>

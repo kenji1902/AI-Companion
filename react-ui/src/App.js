@@ -62,9 +62,29 @@ function Flow() {
 
   // --- Event handlers ---
 
-  const onConnect = useCallback(
+    const onConnect = useCallback(
     (params) => {
       const src = nodesRef.current.find((n) => n.id === params.source);
+      const tgt = nodesRef.current.find((n) => n.id === params.target);
+
+            // Validate connection rules:
+      // 1. async output (output-async or async-out-*) → can only connect to fn- handle
+      // 2. regular output → cannot connect to fn- handle
+      const sourceHandle = params.sourceHandle || "output";
+      const targetHandle = params.targetHandle || "";
+
+      const isAsyncSource = sourceHandle === "output-async" || sourceHandle.startsWith("async-out-");
+
+      if (isAsyncSource && !targetHandle.startsWith("fn-")) {
+        console.warn("Async output can only connect to a function input (fn- handle)");
+        return;
+      }
+
+      if (!isAsyncSource && targetHandle.startsWith("fn-")) {
+        console.warn("Regular output cannot connect to a function input; use an async output instead");
+        return;
+      }
+
       setEdges((eds) => addEdge({ ...params, style: getEdgeStyle(src), animated: true }, eds));
       setTimeout(saveImmediately, 0);
     },

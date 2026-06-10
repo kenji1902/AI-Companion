@@ -1,17 +1,19 @@
 import React from "react";
-import { SkipForward, RotateCcw } from "lucide-react";
+import { SkipForward, RotateCcw, Zap } from "lucide-react";
 import PlayButton from "../../../components/PlayButton";
 
 /**
- * Reusable node header with icon, clickable label, skip toggle, and play button.
+ * Reusable node header with icon, clickable label, skip toggle, async toggle, and play button.
  * Each node passes its own icon component via the `icon` prop.
  *
  * @param {React.ComponentType} icon - Lucide icon component
  * @param {string} label - Node label text
  * @param {object} data - Node data (for onPlay, nodeId, running, skip, onToggleSkip)
  * @param {function} openLabelModal - Callback to open label editor
+ * @param {boolean} asyncMode - Whether the node is in async mode (optional)
+ * @param {function} onToggleAsync - Callback to toggle async mode (optional)
  */
-export function HeaderSection({ icon: Icon, label, data, openLabelModal }) {
+export function HeaderSection({ icon: Icon, label, data, openLabelModal, asyncMode, onToggleAsync }) {
   const isSkipped = data?.skip;
 
   return (
@@ -24,6 +26,18 @@ export function HeaderSection({ icon: Icon, label, data, openLabelModal }) {
         </span>
 
       <div className="node-header-actions">
+      {/* Async/Sync toggle (only shown if onToggleAsync is provided) */}
+      {onToggleAsync && (
+        <button
+          className={`async-toggle-btn ${asyncMode ? "async-toggle-active" : ""}`}
+          onClick={onToggleAsync}
+          title={asyncMode ? "Async mode (returns promise)" : "Sync mode (returns value)"}
+        >
+          <Zap size={14} />
+          <span>{asyncMode ? "Async" : "Sync"}</span>
+        </button>
+      )}
+
       {/* Skip toggle */}
       {data?.onToggleSkip && (
         <button

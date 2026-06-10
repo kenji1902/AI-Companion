@@ -369,6 +369,81 @@
   padding: 0 4px;
 }
 
+/* -- Function handles (fn-handles) and async output handles -- */
+
+/* Fn-handle target: orange/amber to distinguish from regular variable inputs */
+.fn-handle {
+  border-color: #ff9f0a !important;
+  background: #ff9f0a !important;
+}
+
+.fn-handle:hover {
+  box-shadow: 0 0 12px rgba(255, 159, 10, 0.6);
+}
+
+.react-flow__handle-connecting.fn-handle {
+  box-shadow: 0 0 20px rgba(255, 159, 10, 0.8);
+}
+
+/* Async output handle: cyan/electric blue */
+.async-handle {
+  border-color: #5ec4ff !important;
+  background: #5ec4ff !important;
+}
+
+.async-handle:hover {
+  box-shadow: 0 0 12px rgba(94, 196, 255, 0.6);
+}
+
+.react-flow__handle-connecting.async-handle {
+  box-shadow: 0 0 20px rgba(94, 196, 255, 0.8);
+}
+
+/* Fn handle row — visual indicator */
+.fn-handle-row .node-feature-fn-tag {
+  font-size: 10px;
+  font-weight: 700;
+  color: #ff9f0a;
+  background: rgba(255, 159, 10, 0.1);
+  padding: 2px 6px;
+  border-radius: 4px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  flex-shrink: 0;
+}
+
+/* -- Async/Sync toggle -- */
+.async-toggle-row {
+  display: flex;
+  align-items: center;
+}
+
+.async-toggle-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1.5px solid var(--border-muted);
+  border-radius: 8px;
+  background: var(--bg-canvas);
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.async-toggle-btn:hover {
+  border-color: var(--text-secondary);
+  color: var(--text-secondary);
+}
+
+.async-toggle-active {
+  border-color: #5ec4ff !important;
+  color: #5ec4ff !important;
+  background: rgba(94, 196, 255, 0.1) !important;
+}
+
 /* -- Header action buttons (skip, play) -- */
 
 .node-header-actions {

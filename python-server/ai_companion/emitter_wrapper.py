@@ -18,13 +18,20 @@ from .emitter_utils import (
 
 def wrap_node_execution(node_id: str, node_type: str, node: dict,
                         input_schemas: list, config: dict,
-                        emitter) -> list:
+                        emitter,
+                        function_handles=None, node_map=None,
+                        fn_schemas_map=None, async_output_map=None,
+                        function_handle_map=None,
+                        regular_schemas_map=None) -> list:
     """
     Build AST statements for executing a single node, including:
       - Cache check (if already in results, skip execution)
       - on_node_start callback
       - Emitter code (resolves inputs, runs node logic)
       - Store result + on_node_result callback
+    
+    If function_handles is provided, passes it to the emitter so it can
+    emit inline upstream function node execution code.
     
     NOTE: Skip check is NOT included here. Callers should add their own
     skip check (with return/continue as appropriate) before calling this.
@@ -36,6 +43,12 @@ def wrap_node_execution(node_id: str, node_type: str, node: dict,
         input_schemas: Input resolution schemas
         config: Node config dict
         emitter: The emitter instance (must have .emit() method)
+        function_handles: Optional list of (source_id, fn_name, is_async)
+        node_map: Optional node map for resolving function deps
+        fn_schemas_map: Optional schemas map for function deps
+        async_output_map: Optional map of async source nodes
+        function_handle_map: Optional map of node -> fn-handles (for recursive resolution)
+        regular_schemas_map: Optional map of regular schemas
     
     Returns:
         list[ast.stmt]: Complete AST for executing this node
@@ -95,7 +108,18 @@ def wrap_node_execution(node_id: str, node_type: str, node: dict,
 
     # Emitter logic goes in the else branch of cache check
     if emitter:
-        emitted = emitter.emit(node_id, node, input_schemas, config)
+        if function_handles:
+            emitted = emitter.emit(
+                node_id, node, input_schemas, config,
+                function_handles=function_handles,
+                node_map=node_map,
+                fn_schemas_map=fn_schemas_map,
+                async_output_map=async_output_map,
+                function_handle_map=function_handle_map,
+                regular_schemas_map=regular_schemas_map,
+            )
+        else:
+            emitted = emitter.emit(node_id, node, input_schemas, config)
         cache_check.orelse = [on_start_call] + emitted
     else:
         cache_check.orelse = [

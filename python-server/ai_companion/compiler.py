@@ -10,6 +10,13 @@ The compiler assembles them into a complete module, including:
 - Branch runner functions (for splitters)
 - Main compiled_flow() function
 - Execution entry point
+
+Function/Async Handle Support:
+- "fn-" prefixed target handles: function dependencies executed on-demand
+  by the owning node (transform/LLM) before its own execution
+- "output-async" source handles: output is a promise (Future) instead of a value
+- Nodes connected ONLY via fn- or async handles are excluded from main
+  topological sort; they are executed inline by the owning node
 """
 
 import ast
@@ -21,6 +28,8 @@ from .graph_utils import find_all_reachable_nodes, find_downstream_nodes
 
 
 VAR_PREFIX = "var-"
+FN_PREFIX = "fn-"
+ASYNC_OUTPUT_HANDLE = "output-async"
 
 # Path to compiler helper .py files
 _HELPERS_DIR = os.path.join(os.path.dirname(__file__), "compiler_helpers")
@@ -167,6 +176,72 @@ def collect_branch_nodes(start_id, node_map, exclude_splitters=None, stop_at_joi
     return topological_sort_of_set(reachable, node_map)
 
 
+def separate_function_handles(input_schemas, node_map):
+    """
+    Identify function handle connections and function-only nodes.
+    
+    Function handles are "fn-" prefixed target handles.
+    Async output handles are "output-async" source handles.
+    
+    Nodes connected ONLY via these handle types are "function-only nodes" 
+    and should be excluded from the main topological sort.
+    
+    Returns:
+        function_handle_map: dict of target_node_id -> [(source_id, fn_name, is_async), ...]
+        function_only_nodes: set of node IDs that are ONLY connected via fn-/async handles
+        regular_schemas: input_schemas with fn-handle entries removed
+        async_output_map: dict of source_node_id -> True (if node has output-async handle)
+    """
+    function_handle_map = {}
+    regular_schemas = {}
+    async_output_map = {}
+    
+        # First pass: detect async output handles
+    # Async outputs can be "output-async" (LLM node) or "async-out-*" (transform dynamic outputs)
+    for nid, entry in node_map.items():
+        for edge in entry["downstream_edges"]:
+            source_handle = edge.get("sourceHandle", "output")
+            if source_handle == ASYNC_OUTPUT_HANDLE or source_handle.startswith("async-out-"):
+                async_output_map[nid] = True
+    
+    # Separate fn-handles from regular schemas
+    for nid, schemas in input_schemas.items():
+        regular = []
+        for schema in schemas:
+            target_key = schema[2]  # (source_id, source_key, target_key, is_fallback)
+            if target_key and target_key.startswith(FN_PREFIX):
+                fn_name = target_key[len(FN_PREFIX):]
+                source_id = schema[0]
+                is_async = async_output_map.get(source_id, False)
+                if nid not in function_handle_map:
+                    function_handle_map[nid] = []
+                function_handle_map[nid].append((source_id, fn_name, is_async))
+            else:
+                regular.append(schema)
+        regular_schemas[nid] = regular
+    
+    # Find function-only nodes: nodes whose ONLY graph connections are via
+    # fn-handles (as source) or async output handles (as source)
+    all_non_fn_nodes = set()
+    for nid, schemas in regular_schemas.items():
+        for schema in schemas:
+            all_non_fn_nodes.add(schema[0])  # source
+            all_non_fn_nodes.add(nid)        # target
+    
+    function_only_nodes = set()
+    for nid, entry in node_map.items():
+        if nid not in all_non_fn_nodes:
+            for target_id, fn_handles in function_handle_map.items():
+                for source_id, fn_name, is_async in fn_handles:
+                    if source_id == nid:
+                        function_only_nodes.add(nid)
+                        break
+                if nid in function_only_nodes:
+                    break
+    
+    return function_handle_map, function_only_nodes, regular_schemas, async_output_map
+
+
 class PipelineCompiler:
     """
     Compiles a graph JSON into an executable Python script using Python's ast module.
@@ -199,7 +274,14 @@ class PipelineCompiler:
         input_schemas = build_input_schemas(node_map)
         splitter_nodes = _identify_splitters(node_map)
 
+        # Separate function handles from regular handles
+        function_handle_map, function_only_nodes, regular_schemas, async_output_map = \
+            separate_function_handles(input_schemas, node_map)
+
+        # Compute reachable nodes, EXCLUDING function-only nodes
+        # (they execute on-demand by the node that has the fn-handle)
         all_reachable = find_all_reachable_nodes(start_node_id, node_map)
+        all_reachable -= function_only_nodes
         all_order = topological_sort_of_set(all_reachable, node_map)
 
         # Split into parent plan (nodes before splitters or not in any branch)
@@ -391,7 +473,7 @@ class PipelineCompiler:
             )
         )
 
-        # Emit parent order nodes
+                # Emit parent order nodes
         for nid in parent_order:
             entry = node_map.get(nid)
             if not entry:
@@ -437,8 +519,23 @@ class PipelineCompiler:
                     ),
                 ]
                 # Use the unified wrapper for skip/cache/callback/emitter
+                # Pass function_handles if this node has them
                 emitter = get_emitter(ntype)
-                exec_stmts = wrap_node_execution(nid, ntype, node, schemas, config, emitter)
+                fn_handles = function_handle_map.get(nid, [])
+                if fn_handles and emitter:
+                    exec_stmts = wrap_node_execution(
+                        nid, ntype, node, regular_schemas.get(nid, []),
+                        config, emitter,
+                        function_handles=fn_handles,
+                        node_map=node_map,
+                        fn_schemas_map=regular_schemas,
+                        async_output_map=async_output_map,
+                        function_handle_map=function_handle_map,
+                    )
+                else:
+                    exec_stmts = wrap_node_execution(
+                        nid, ntype, node, schemas, config, emitter
+                    )
                 # Combine: if skip_map.get(id): skip else: exec...
                 node_stmts = [
                     ast.If(
@@ -458,8 +555,11 @@ class PipelineCompiler:
 
             main_func_stmts.extend(node_stmts)
 
-        # Build branch runner functions (added to module, not inside compiled_flow)
-        self._add_branch_functions(module, splitter_nodes, node_map, input_schemas)
+                # Build branch runner functions (added to module, not inside compiled_flow)
+        self._add_branch_functions(
+            module, splitter_nodes, node_map, input_schemas,
+            function_handle_map, regular_schemas, async_output_map
+        )
 
         # Wait for all branch threads to complete before returning
         # This ensures the final results dict contains all node outputs
@@ -694,7 +794,9 @@ class PipelineCompiler:
 
         return stmts
 
-    def _add_branch_functions(self, module, splitter_nodes, node_map, input_schemas):
+    def _add_branch_functions(self, module, splitter_nodes, node_map, input_schemas,
+                               function_handle_map=None, regular_schemas=None,
+                               async_output_map=None):
         """Add branch runner functions to the module as module-level FunctionDefs.
         
         Each branch function is a fully independent thread that executes nodes
@@ -707,6 +809,13 @@ class PipelineCompiler:
         
         Uses wrap_node_execution for non-join/non-splitter nodes, reducing duplication.
         """
+        if function_handle_map is None:
+            function_handle_map = {}
+        if regular_schemas is None:
+            regular_schemas = {}
+        if async_output_map is None:
+            async_output_map = {}
+        
         from .emitter_wrapper import build_skip_return_block
         
         # Pre-compute join ref counts (number of upstream sources for each join)
@@ -825,11 +934,27 @@ class PipelineCompiler:
                                         self._build_splitter_thread_spawn(dnid, dn_entry, "_all_branch_threads")
                                     )
                                 else:
-                                    # Use unified wrapper for downstream nodes
+                                    # Check if downstream node has function handles
                                     dn_emitter = get_emitter(dn_type)
-                                    join_exec_body.extend(
-                                        wrap_node_execution(dnid, dn_type, dn_node, dn_schemas, dn_config, dn_emitter)
-                                    )
+                                    dn_fn_handles = function_handle_map.get(dnid, [])
+                                    if dn_fn_handles and dn_emitter:
+                                        join_exec_body.extend(
+                                            wrap_node_execution(
+                                                dnid, dn_type, dn_node,
+                                                regular_schemas.get(dnid, []),
+                                                dn_config, dn_emitter,
+                                                function_handles=dn_fn_handles,
+                                                node_map=node_map,
+                                                fn_schemas_map=regular_schemas,
+                                                async_output_map=async_output_map,
+                                                function_handle_map=function_handle_map,
+                                            )
+                                        )
+                                    else:
+                                        # Use unified wrapper for downstream nodes
+                                        join_exec_body.extend(
+                                            wrap_node_execution(dnid, dn_type, dn_node, dn_schemas, dn_config, dn_emitter)
+                                        )
 
                             # Wrap join sync + execution in a nested try/finally so that
                             # _join_sync is ALWAYS called via the finally, even if
@@ -909,9 +1034,25 @@ class PipelineCompiler:
                         config = bnode.get("config", {})
                         schemas = input_schemas.get(bnid, [])
                         emitter = get_emitter(bntype)
-                        try_body.extend(
-                            wrap_node_execution(bnid, bntype, bnode, schemas, config, emitter)
-                        )
+                        fn_handles = function_handle_map.get(bnid, [])
+                        if fn_handles and emitter:
+                            try_body.extend(
+                                wrap_node_execution(
+                                    bnid, bntype, bnode,
+                                    regular_schemas.get(bnid, []),
+                                    config, emitter,
+                                    function_handles=fn_handles,
+                                    node_map=node_map,
+                                    fn_schemas_map=regular_schemas,
+                                    async_output_map=async_output_map,
+                                    function_handle_map=function_handle_map,
+                                )
+                            )
+                        else:
+                            try_body.extend(
+                                wrap_node_execution(bnid, bntype, bnode,
+                                                     schemas, config, emitter)
+                            )
 
                         # If this is a nested splitter, add thread spawning after the node execution
                         if bntype == "splitterNode":

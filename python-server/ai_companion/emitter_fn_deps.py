@@ -1,0 +1,398 @@
+"""Shared AST-building utilities for emitting inline fn-dependency execution.
+
+Both TransformEmitter and LlmEmitter use this module to emit code that
+executes upstream function nodes on-demand when they have fn-handle connections.
+
+Supports recursive fn-handle resolution (function node itself has fn-handles)
+and LLM nodes as fn-dependency sources.
+
+The key pattern emitted:
+    if source_id not in results:
+        _inputs = {}  (resolve source's own inputs, including recursive fn-handles)
+        ... execute source node inline (transform or LLM) ...
+        results[source_id] = {...}
+    _fn_result = results[source_id]["outputs"]
+    if is_async and _fn_result is a Future:
+        _inputs[fn_name] = _resolve_async_output(...)
+    else:
+        _inputs[fn_name] = _fn_result.get("output") or _fn_result.get("result")
+"""
+
+import ast
+from .emitter_utils import resolve_inputs_stmts, make_result_dict, store_result
+
+
+FN_PREFIX = "fn-"
+ASYNC_OUTPUT_HANDLE = "output-async"
+
+
+def emit_fn_dependency_block(source_id, fn_name, is_async,
+                              node_map, fn_schemas_map, async_output_map,
+                              function_handle_map=None):
+    """Emit AST statements for on-demand execution of a function dependency.
+
+    The emitted code:
+    1. Checks if source_id not in results
+    2. If not, resolves source's own inputs (including recursive fn-handles)
+       by calling itself recursively for each of the source's fn-handles
+    3. Executes source node via its emitter (_transform_exec for transform,
+       _run_llm for LLM, etc.)
+    4. Stores result in results[source_id]
+    5. Extracts the output value and stores it in _inputs[fn_name]
+    6. If is_async, wraps the extraction with _resolve_async_output
+    
+    Args:
+        source_id: ID of the upstream function node to execute
+        fn_name: The name under which to store the result in _inputs
+        is_async: Whether the source node has async output (Future)
+        node_map: dict of all node entries
+        fn_schemas_map: schemas map (fn-handles removed) for input resolution
+        async_output_map: map of node_id -> True if node has async output
+        function_handle_map: map of node_id -> [(src_id, fn_name, is_async)]
+            Used for recursive fn-handle resolution
+
+    Returns:
+        list[ast.stmt]: The AST statements
+    """
+    from .emitters import get_emitter
+    
+    entry = node_map.get(source_id)
+    if not entry:
+        return []
+    
+    source_node = entry["node"]
+    source_type = source_node.get("type")
+    source_config = source_node.get("config", {})
+    source_label = source_node.get("data", {}).get("label", source_type)
+    source_regular_schemas = fn_schemas_map.get(source_id, [])
+    source_async = source_config.get("asyncMode", False)
+    source_fn_handles = (function_handle_map or {}).get(source_id, [])
+
+    stmts = []
+    safe_id = source_id.replace("-", "_")
+    fn_result_var = f"_fn_result_{safe_id}"
+    
+    # Build the "if not in results" body
+    exec_body = []
+
+    # Step A: Resolve source's own regular inputs (non-fn handles)
+    exec_body.extend(resolve_inputs_stmts(source_id, source_regular_schemas))
+
+    # Step B: Recursively resolve source's own fn-handles
+    for sub_source_id, sub_fn_name, sub_is_async in source_fn_handles:
+        sub_stmts = emit_fn_dependency_block(
+            sub_source_id, sub_fn_name, sub_is_async,
+            node_map, fn_schemas_map, async_output_map,
+            function_handle_map=function_handle_map,
+        )
+        exec_body.extend(sub_stmts)
+
+    # Step C: Apply defaults for source's variable inputs
+    source_var_defs = source_config.get("inputs", {})
+    for varname, vardef in source_var_defs.items():
+        default_val = vardef.get("default", "")
+        exec_body.append(
+            ast.If(
+                test=ast.Compare(
+                    left=ast.Constant(varname),
+                    ops=[ast.NotIn()],
+                    comparators=[ast.Name(id="_inputs", ctx=ast.Load())],
+                ),
+                body=[
+                    ast.Assign(
+                        targets=[
+                            ast.Subscript(
+                                value=ast.Name(id="_inputs", ctx=ast.Store()),
+                                slice=ast.Constant(varname),
+                                ctx=ast.Store(),
+                            )
+                        ],
+                        value=ast.Constant(default_val),
+                    )
+                ],
+                orelse=[],
+            )
+        )
+
+    # Step D: Execute source node code
+    # Use emitter for the source node type, fallback to _transform_exec
+    source_emitter = get_emitter(source_type) if source_type != "transformNode" else None
+
+    if source_emitter:
+        # For non-transform nodes (LLM, etc.), use emitter to produce execution code.
+        # The emitter does its own input resolution, so we pass the regular schemas
+        # (already resolved above) as input_schemas to avoid double-resolution.
+        # However, the emitter expects to do its own resolve_inputs_stmts, so we
+        # must NOT pass our already-resolved _inputs. Instead, let the emitter
+        # handle everything from scratch by calling emitter.emit().
+        # But we already resolved source's fn-handles into _inputs... so we
+        # need a special approach: we use the emitter but skip its input resolution.
+        pass
+
+    # For all node types, use the standard execution approach:
+    # transformNode -> _transform_exec / _async_transform_exec
+    # Other types -> their emitter
+    if source_type == "transformNode":
+        source_code = source_config.get("code", "")
+        source_output_defs = source_config.get("outputs", {})
+
+        # Build the on_stdout lambda
+        _on_stdout_var = ast.IfExp(
+            test=ast.Call(
+                func=ast.Attribute(
+                    value=ast.Name(id="_callbacks", ctx=ast.Load()),
+                    attr="get",
+                    ctx=ast.Load(),
+                ),
+                args=[ast.Constant("on_node_stdout")],
+                keywords=[],
+            ),
+            body=ast.Lambda(
+                args=ast.arguments(
+                    posonlyargs=[],
+                    args=[ast.arg(arg="line")],
+                    kwonlyargs=[],
+                    kw_defaults=[],
+                    defaults=[],
+                ),
+                body=ast.Call(
+                    func=ast.Subscript(
+                        value=ast.Name(id="_callbacks", ctx=ast.Load()),
+                        slice=ast.Constant("on_node_stdout"),
+                        ctx=ast.Load(),
+                    ),
+                    args=[ast.Constant(source_id),
+                          ast.Name(id="line", ctx=ast.Load())],
+                    keywords=[],
+                ),
+            ),
+            orelse=ast.Constant(None),
+        )
+
+        source_output_defs_dict = None
+        if source_output_defs:
+            source_output_defs_dict = ast.Dict(
+                keys=[ast.Constant(k) for k in source_output_defs],
+                values=[ast.Dict(
+                    keys=[ast.Constant("type")],
+                    values=[ast.Constant(v.get("type", "string"))],
+                ) for v in source_output_defs.values()],
+            )
+
+        exec_func = "_async_transform_exec" if source_async else "_transform_exec"
+        if source_async:
+            # Async mode: store the Future directly without unpacking
+            exec_body.append(
+                ast.Assign(
+                    targets=[ast.Name(id="_fn_future", ctx=ast.Store())],
+                    value=ast.Call(
+                        func=ast.Name(id=exec_func, ctx=ast.Load()),
+                        args=[
+                            ast.Constant(source_code),
+                            ast.Name(id="_inputs", ctx=ast.Load()),
+                            source_output_defs_dict or ast.Constant(None),
+                            _on_stdout_var,
+                        ],
+                        keywords=[],
+                    ),
+                )
+            )
+        else:
+            exec_body.append(
+                ast.Assign(
+                    targets=[
+                        ast.Tuple(
+                            elts=[
+                                ast.Name(id="_fn_outputs", ctx=ast.Store()),
+                                ast.Name(id="_fn_stdout", ctx=ast.Store()),
+                                ast.Name(id="_fn_error", ctx=ast.Store()),
+                            ],
+                            ctx=ast.Store(),
+                        )
+                    ],
+                    value=ast.Call(
+                        func=ast.Name(id=exec_func, ctx=ast.Load()),
+                        args=[
+                            ast.Constant(source_code),
+                            ast.Name(id="_inputs", ctx=ast.Load()),
+                            source_output_defs_dict or ast.Constant(None),
+                            _on_stdout_var,
+                        ],
+                        keywords=[],
+                    ),
+                )
+            )
+    elif source_emitter:
+        # Non-transform node: use its emitter, but let the caller handle caching
+        # We call the emitter directly rather than wrap_node_execution to avoid
+        # double-wrapping with cache/start/result callbacks (we handle those here).
+        # Use the source's own schemas (fn_schemas_map) which has fn-handles removed.
+        emitted_source = source_emitter.emit(
+            source_id, source_node, source_regular_schemas, source_config,
+        )
+        exec_body.extend(emitted_source)
+    else:
+        # Unknown node type: skip gracefully
+        exec_body.append(
+            ast.Assign(
+                targets=[
+                    ast.Tuple(
+                        elts=[
+                            ast.Name(id="_fn_outputs", ctx=ast.Store()),
+                            ast.Name(id="_fn_stdout", ctx=ast.Store()),
+                            ast.Name(id="_fn_error", ctx=ast.Store()),
+                        ],
+                        ctx=ast.Store(),
+                    )
+                ],
+                value=ast.Tuple(
+                    elts=[
+                        ast.Dict(keys=[], values=[]),
+                        ast.Constant(""),
+                        ast.Constant(None),
+                    ],
+                    ctx=ast.Load(),
+                ),
+            )
+        )
+
+    # Store result for the function node
+    # For emitter-produced code, the emitter already stores results,
+    # so we only store if using transform exec path
+    if source_type == "transformNode" or not source_emitter:
+        if source_async:
+            outputs_var = ast.Name(id="_fn_future", ctx=ast.Load())
+            log_stdout = ast.Constant("")
+            log_result = ast.Constant(None)
+            error_var = ast.Constant(None)
+        else:
+            outputs_var = ast.Name(id="_fn_outputs", ctx=ast.Load())
+            log_stdout = ast.Name(id="_fn_stdout", ctx=ast.Load())
+            log_result = ast.Name(id="_fn_outputs", ctx=ast.Load())
+            error_var = ast.Name(id="_fn_error", ctx=ast.Load())
+        
+        fn_result_dict = make_result_dict(
+            source_id, source_type, source_label,
+            outputs_expr=outputs_var,
+            log_expr=ast.Dict(
+                keys=[ast.Constant("code"), ast.Constant("stdout"),
+                      ast.Constant("result")],
+                values=[
+                    ast.Constant(source_config.get("code", "")),
+                    log_stdout,
+                    log_result,
+                ],
+            ),
+            error_expr=error_var,
+        )
+        exec_body.append(store_result(source_id, fn_result_dict))
+
+    # Wrap in "if source_id not in results"
+    stmts.append(
+        ast.If(
+            test=ast.Compare(
+                left=ast.Constant(source_id),
+                ops=[ast.NotIn()],
+                comparators=[ast.Name(id="results", ctx=ast.Load())],
+            ),
+            body=exec_body,
+            orelse=[],
+        )
+    )
+    
+    # Extract the output and store in _inputs[fn_name]
+    stmts.append(
+        ast.Assign(
+            targets=[ast.Name(id=fn_result_var, ctx=ast.Store())],
+            value=ast.Subscript(
+                value=ast.Subscript(
+                    value=ast.Name(id="results", ctx=ast.Load()),
+                    slice=ast.Constant(source_id),
+                    ctx=ast.Load(),
+                ),
+                slice=ast.Constant("outputs"),
+                ctx=ast.Load(),
+            ),
+        )
+    )
+    
+    if is_async:
+        resolve_fn = ("_resolve_async_llm_output"
+                      if source_type == "llmNode"
+                      else "_resolve_async_output")
+        stmts.append(
+            ast.Assign(
+                targets=[
+                    ast.Subscript(
+                        value=ast.Name(id="_inputs", ctx=ast.Store()),
+                        slice=ast.Constant(fn_name),
+                        ctx=ast.Store(),
+                    )
+                ],
+                value=ast.Call(
+                    func=ast.Name(id=resolve_fn, ctx=ast.Load()),
+                    args=[ast.Name(id=fn_result_var, ctx=ast.Load())],
+                    keywords=[],
+                ),
+            )
+        )
+    else:
+        # Sync: extract "output" key with fallback to "result"
+        stmts.append(
+            ast.Assign(
+                targets=[
+                    ast.Subscript(
+                        value=ast.Name(id="_inputs", ctx=ast.Store()),
+                        slice=ast.Constant(fn_name),
+                        ctx=ast.Store(),
+                    )
+                ],
+                value=ast.Call(
+                    func=ast.Attribute(
+                        value=ast.Name(id=fn_result_var, ctx=ast.Load()),
+                        attr="get",
+                        ctx=ast.Load(),
+                    ),
+                    args=[ast.Constant("output"), ast.Constant(None)],
+                    keywords=[],
+                ),
+            )
+        )
+        
+        # Fallback to "result" key
+        stmts.append(
+            ast.If(
+                test=ast.Compare(
+                    left=ast.Subscript(
+                        value=ast.Name(id="_inputs", ctx=ast.Load()),
+                        slice=ast.Constant(fn_name),
+                        ctx=ast.Load(),
+                    ),
+                    ops=[ast.Is()],
+                    comparators=[ast.Constant(None)],
+                ),
+                body=[
+                    ast.Assign(
+                        targets=[
+                            ast.Subscript(
+                                value=ast.Name(id="_inputs", ctx=ast.Store()),
+                                slice=ast.Constant(fn_name),
+                                ctx=ast.Store(),
+                            )
+                        ],
+                        value=ast.Call(
+                            func=ast.Attribute(
+                                value=ast.Name(id=fn_result_var, ctx=ast.Load()),
+                                attr="get",
+                                ctx=ast.Load(),
+                            ),
+                            args=[ast.Constant("result")],
+                            keywords=[],
+                        ),
+                    )
+                ],
+                orelse=[],
+            )
+        )
+    
+    return stmts
