@@ -93,7 +93,7 @@ export default function DataVisualizer({ results, show, onClose, onOpen, isExecu
           </div>
 
           <div className="visualizer-body">
-            {results && results.filter(r => r._status !== "skipped").map((result, idx) => (
+            {results && results.filter(r => r._status !== "skipped" && !r._hide).map((result, idx) => (
               <NodeResultCard key={result.node_id || idx} result={result} index={idx} isExecuting={isExecuting} onViewOutput={onViewOutput} />
             ))}
             {hasResults && isExecuting && (

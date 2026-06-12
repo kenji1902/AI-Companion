@@ -1,6 +1,7 @@
 import React from "react";
 import { GitFork } from "lucide-react";
 import { useNodeMeta } from "./shared/useNodeMeta";
+import { useNodeSettings } from "./shared/useNodeSettings";
 import { useInputOutput } from "./features/InputOutput/useInputOutput";
 import { InputOutputHandles } from "./features/InputOutput/InputOutputHandles";
 import { DescriptionSection } from "./features/Description/DescriptionSection";
@@ -26,6 +27,7 @@ export const executor = {
     return {
       inputs,
       outputs: outputMap,
+      includeInResults: data.includeInResults !== false,
     };
   },
   serializeConfig(node) {
@@ -39,6 +41,7 @@ export const executor = {
         acc[v.name] = { type: "any" };
         return acc;
       }, {}),
+      includeInResults: data.includeInResults !== false,
     };
   },
   deserializeConfig(config) {
@@ -51,6 +54,7 @@ export const executor = {
         value: def?.default || "",
       })),
       outputs: Object.keys(outputs).map((name) => ({ name })),
+      includeInResults: config.includeInResults !== false,
     };
   },
   execute(nodeId, nodeType, nodeLabel, inputs, config, onStdout) {
@@ -60,11 +64,13 @@ export const executor = {
 
 export default function SplitterNode({ data, selected }) {
   const { label, description, executing, openLabelModal, openDescModal } = useNodeMeta(data);
+  const { includeInResults, openSettings } = useNodeSettings(data);
   const io = useInputOutput(data);
 
   return (
     <div className={`custom-node splitter-node ${selected ? "selected" : ""} ${executing ? "executing" : ""}`}>
-      <HeaderSection icon={GitFork} label={label} data={data} openLabelModal={openLabelModal} />
+      <HeaderSection icon={GitFork} label={label} data={data} openLabelModal={openLabelModal}
+        openSettings={() => openSettings(label)} />
 
       <div className="node-body node-feature-body">
         <DescriptionSection description={description} onEdit={openDescModal} />

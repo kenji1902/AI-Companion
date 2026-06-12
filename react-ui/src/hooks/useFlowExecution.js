@@ -68,6 +68,7 @@ export function useFlowExecution(nodesRef, edgesRef) {
       const requiredSet = new Set(order);
       const placeholderMap = {};
       for (const n of nodesRef.current) {
+        const hideFromResults = n.data?.includeInResults === false;
         if (requiredSet.has(n.id)) {
           placeholderMap[n.id] = {
             node_id: n.id,
@@ -77,6 +78,7 @@ export function useFlowExecution(nodesRef, edgesRef) {
             execution_log: {},
             error: null,
             _status: "waiting",
+            _hide: hideFromResults,
           };
         } else {
           placeholderMap[n.id] = {
@@ -87,6 +89,7 @@ export function useFlowExecution(nodesRef, edgesRef) {
             execution_log: {},
             error: null,
             _status: "skipped",
+            _hide: hideFromResults,
           };
         }
       }
@@ -137,6 +140,7 @@ export function useFlowExecution(nodesRef, edgesRef) {
                     execution_log: {},
                     error: null,
                     _status: "waiting",
+                    _hide: node?.data?.includeInResults === false,
                   });
                   existingIds.add(id);
                 }
@@ -149,7 +153,7 @@ export function useFlowExecution(nodesRef, edgesRef) {
             setCurrentlyExecutingId(executingNodeId);
             setExecResults((prev) =>
               (prev || []).map((r) =>
-                r.node_id === executingNodeId ? { ...r, _status: "running" } : r
+                r.node_id === executingNodeId ? { ...r, _status: "running", _hide: r._hide } : r
               )
             );
           });
@@ -177,6 +181,7 @@ export function useFlowExecution(nodesRef, edgesRef) {
                 return {
                   ...result,
                   _status: status,
+                  _hide: r._hide,
                   execution_log: {
                     ...result.execution_log,
                     stdout: result.execution_log?.stdout || r.execution_log?.stdout || "",

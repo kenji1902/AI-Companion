@@ -143,6 +143,7 @@ export function executeFlow(startNodeId, nodes, edges, options = {}) {
 
   const run = async () => {
     try {
+      console.log("Starting at Node ID: ", startNodeId)
       const res = await fetch(`${API_BASE}/api/flow/run`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },

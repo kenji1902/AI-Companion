@@ -3,7 +3,8 @@ LLM helper functions — embedded into compiled pipeline scripts.
 
 Provides Ollama and DeepSeek API calling with tool support,
 message building with variable interpolation.
-Also provides async execution support via concurrent.futures.
+Also provides async execution support via concurrent.futures
+and streaming support via the on_node_stdout callback.
 """
 
 import os as _os
@@ -183,6 +184,278 @@ def _run_llm(
     if model == "deepseek":
         return _call_deepseek(_messages, deepseek_model, tool_configs)
     return _call_ollama(_messages, ollama_model, tool_configs)
+
+
+def _run_llm_stream(
+    model,
+    ollama_model,
+    deepseek_model,
+    static_system_prompt,
+    static_user_message,
+    tool_configs,
+    inputs,
+    _on_stdout=None,
+):
+    """
+    Call the appropriate LLM provider with streaming token output.
+    Yields tokens as they arrive from the API.
+    
+    For each token, if _on_stdout callback is provided, it is called with the token.
+    After streaming completes, yields a final (output, error) tuple.
+    
+    Yields:
+        str tokens as they arrive from the API
+    Finally yields:
+        (output: str, error: str or None)
+    """
+    _system_parts = []
+    if static_system_prompt:
+        _filled_prompt = _interpolate(static_system_prompt, inputs)
+        _system_parts.append(_filled_prompt)
+    _wired_system = inputs.get("system_prompt")
+    if _wired_system:
+        _system_parts.append(str(_wired_system))
+    if isinstance(tool_configs, dict):
+        for _tool_name, _tool_cfg in tool_configs.items():
+            if _tool_cfg.get("enabled", True) and _tool_cfg.get("prompt"):
+                _system_parts.append(
+                    f"\n### Tool: {_tool_name}\n{_tool_cfg['prompt']}"
+                )
+    _messages = []
+    if _system_parts:
+        _messages.append({"role": "system", "content": "\n".join(_system_parts)})
+    _user_content = static_user_message or inputs.get("user_message")
+    if _user_content:
+        _messages.append({"role": "user", "content": str(_user_content)})
+    if not _messages:
+        _messages.append({"role": "user", "content": "Continue"})
+
+    _all_content = []
+    if model == "deepseek":
+        yield from _call_deepseek_stream(_messages, deepseek_model, tool_configs, _all_content, _on_stdout)
+    else:
+        yield from _call_ollama_stream(_messages, ollama_model, tool_configs, _all_content, _on_stdout)
+
+
+def _call_ollama_stream(messages, model, tool_configs, content_buffer, _on_stdout=None):
+    """Call Ollama API with streaming. Yields tokens and stores them in content_buffer."""
+    _error = None
+    _full_content = ""
+    try:
+        with _httpx.Client(timeout=120) as _client:
+            with _client.stream(
+                "POST",
+                f"{_OLLAMA_BASE}/api/chat",
+                json={"model": model, "messages": messages, "stream": True},
+            ) as _resp:
+                _resp.raise_for_status()
+                for _line in _resp.iter_lines():
+                    if not _line:
+                        continue
+                    try:
+                        _data = _json.loads(_line)
+                    except _json.JSONDecodeError:
+                        continue
+                    if "message" in _data and "content" in _data["message"]:
+                        _token = _data["message"]["content"]
+                        _full_content += _token
+                        if _on_stdout:
+                            _on_stdout(_token)
+                        yield _token
+                    if _data.get("done", False):
+                        break
+    except Exception as _e:
+        _error = str(_e)
+    
+    content_buffer.append(_full_content)
+    
+    # Check for tool calls and do second pass if needed
+    _tool_results = _execute_tool_calls(_full_content, tool_configs)
+    if _tool_results:
+        _tool_msg = f"\n\n[Tool calls detected: {[t['name'] for t in _tool_results]}]\nExecuting tools and generating final answer...\n\n"
+        if _on_stdout:
+            _on_stdout(_tool_msg)
+        yield _tool_msg
+        messages.append({"role": "assistant", "content": _full_content})
+        messages.append({
+            "role": "system",
+            "content": "Tool results:\n"
+            + "\n".join(f"{t['name']}: {t['result']}" for t in _tool_results)
+            + "\n\nBased on these results, provide your final answer.",
+        })
+        try:
+            with _httpx.Client(timeout=120) as _client2:
+                with _client2.stream(
+                    "POST",
+                    f"{_OLLAMA_BASE}/api/chat",
+                    json={"model": model, "messages": messages, "stream": True},
+                ) as _resp2:
+                    _resp2.raise_for_status()
+                    _tool_full_content = ""
+                    for _line in _resp2.iter_lines():
+                        if not _line:
+                            continue
+                        try:
+                            _data = _json.loads(_line)
+                        except _json.JSONDecodeError:
+                            continue
+                        if "message" in _data and "content" in _data["message"]:
+                            _token = _data["message"]["content"]
+                            _tool_full_content += _token
+                            if _on_stdout:
+                                _on_stdout(_token)
+                            yield _token
+                        if _data.get("done", False):
+                            break
+            content_buffer.append(_tool_full_content)
+        except Exception as _e:
+            _error = str(_e)
+    
+    yield (_full_content, _error)
+
+
+def _call_deepseek_stream(messages, model, tool_configs, content_buffer, _on_stdout=None):
+    """Call DeepSeek API with streaming. Yields tokens and stores them in content_buffer."""
+    _error = None
+    _full_content = ""
+    if not _DEEPSEEK_API_KEY:
+        _err_msg = "[Error: DEEPSEEK_API_KEY not configured]"
+        if _on_stdout:
+            _on_stdout(_err_msg)
+        yield (_err_msg, "DEEPSEEK_API_KEY not configured")
+        return
+    
+    try:
+        with _httpx.Client(timeout=120) as _client:
+            with _client.stream(
+                "POST",
+                f"{_DEEPSEEK_BASE}/v1/chat/completions",
+                json={"model": model, "messages": messages, "stream": True},
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {_DEEPSEEK_API_KEY}",
+                },
+            ) as _resp:
+                _resp.raise_for_status()
+                for _line in _resp.iter_lines():
+                    if not _line:
+                        continue
+                    if _line.startswith("data: "):
+                        _data_str = _line[6:]
+                        if _data_str.strip() == "[DONE]":
+                            break
+                        try:
+                            _data = _json.loads(_data_str)
+                        except _json.JSONDecodeError:
+                            continue
+                        _choice = _data.get("choices", [{}])[0]
+                        _delta = _choice.get("delta", {})
+                        _token = _delta.get("content", "")
+                        if _token:
+                            _full_content += _token
+                            if _on_stdout:
+                                _on_stdout(_token)
+                            yield _token
+    except Exception as _e:
+        _error = str(_e)
+    
+    content_buffer.append(_full_content)
+    
+    # Check for tool calls
+    _tool_results = _execute_tool_calls(_full_content, tool_configs)
+    if _tool_results:
+        _tool_msg = f"\n\n[Tool calls detected: {[t['name'] for t in _tool_results]}]\nExecuting tools and generating final answer...\n\n"
+        if _on_stdout:
+            _on_stdout(_tool_msg)
+        yield _tool_msg
+        messages.append({"role": "assistant", "content": _full_content})
+        messages.append({
+            "role": "system",
+            "content": "Tool results:\n"
+            + "\n".join(f"{t['name']}: {t['result']}" for t in _tool_results)
+            + "\n\nBased on these results, provide your final answer.",
+        })
+        try:
+            with _httpx.Client(timeout=120) as _client2:
+                with _client2.stream(
+                    "POST",
+                    f"{_DEEPSEEK_BASE}/v1/chat/completions",
+                    json={"model": model, "messages": messages, "stream": True},
+                    headers={
+                        "Content-Type": "application/json",
+                        "Authorization": f"Bearer {_DEEPSEEK_API_KEY}",
+                    },
+                ) as _resp2:
+                    _resp2.raise_for_status()
+                    _tool_full_content = ""
+                    for _line in _resp2.iter_lines():
+                        if not _line:
+                            continue
+                        if _line.startswith("data: "):
+                            _data_str = _line[6:]
+                            if _data_str.strip() == "[DONE]":
+                                break
+                            try:
+                                _data = _json.loads(_data_str)
+                            except _json.JSONDecodeError:
+                                continue
+                            _choice = _data.get("choices", [{}])[0]
+                            _delta = _choice.get("delta", {})
+                            _token = _delta.get("content", "")
+                            if _token:
+                                _tool_full_content += _token
+                                if _on_stdout:
+                                    _on_stdout(_token)
+                                yield _token
+            content_buffer.append(_tool_full_content)
+        except Exception as _e:
+            _error = str(_e)
+    
+    yield (_full_content, _error)
+
+
+def _consume_stream(_gen):
+    """
+    Consume a generator that yields tokens (strings) and ends with a (output, error) tuple.
+    Tokens are dispatched via the _on_stdout callback embedded in the generator side-effect.
+    Returns the final (output, error) tuple.
+    """
+    _final = ("", None)
+    for _item in _gen:
+        if isinstance(_item, tuple):
+            _final = _item
+    return _final
+
+
+def _async_run_llm_stream(
+    model,
+    ollama_model,
+    deepseek_model,
+    static_system_prompt,
+    static_user_message,
+    tool_configs,
+    inputs,
+    _on_stdout=None,
+):
+    """
+    Execute _run_llm_stream in a thread pool Future for async operation.
+    Returns a concurrent.futures.Future resolving to (output, error).
+    """
+    _executor = _futures.ThreadPoolExecutor(max_workers=1)
+    _future = _executor.submit(
+        _consume_stream,
+        _run_llm_stream(
+            model,
+            ollama_model,
+            deepseek_model,
+            static_system_prompt,
+            static_user_message,
+            tool_configs,
+            inputs,
+            _on_stdout,
+        ),
+    )
+    return _future
 
 
 def _async_run_llm(

@@ -15,8 +15,10 @@ import "./styles/nodeStyles.css";
 import "./styles/transformNode.css";
 import "./styles/dataVisualizer.css";
 import "./styles/terminal.css";
+import "./styles/nodeSettingsModal.css";
 import Sidebar from "./components/Sidebar";
 import ModalEditor from "./components/ModalEditor";
+import NodeSettingsModal from "./components/NodeSettingsModal";
 import DataVisualizer from "./components/DataVisualizer";
 import TerminalPanel from "./components/TerminalPanel";
 import TerminalToggle from "./components/TerminalToggle";
@@ -45,7 +47,7 @@ function Flow() {
   const { loaded, flowName, setFlowName, saveStatus, saveImmediately, triggerSave } =
     useFlowPersistence({ nodesRef, edgesRef }, setNodes, setEdges);
 
-    // --- Execution (play button, results, visualizer) ---
+  // --- Execution (play button, results, visualizer) ---
   const {
     execResults,
     currentlyExecutingId,
@@ -62,12 +64,12 @@ function Flow() {
 
   // --- Event handlers ---
 
-    const onConnect = useCallback(
+  const onConnect = useCallback(
     (params) => {
       const src = nodesRef.current.find((n) => n.id === params.source);
       const tgt = nodesRef.current.find((n) => n.id === params.target);
 
-            // Validate connection rules:
+      // Validate connection rules:
       // 1. async output (output-async or async-out-*) → can only connect to fn- handle
       // 2. regular output → cannot connect to fn- handle
       const sourceHandle = params.sourceHandle || "output";
@@ -172,7 +174,7 @@ function Flow() {
     [setNodes]
   );
 
-    // --- Enrich nodes with injected props ---
+  // --- Enrich nodes with injected props ---
   const enrichedNodes = nodes.map((n) => {
     const status = execResults?.find((r) => r.node_id === n.id)?._status;
     return {
@@ -261,12 +263,12 @@ function Flow() {
         setFlowName={setFlowName}
         saveStatus={saveStatus}
         onSave={saveImmediately}
-                onPlayAll={() => {
-                  const graph = buildGraph(nodesRef.current, edgesRef.current);
-                  const order = getExecutionOrder(nodesRef.current[0]?.id || "", graph);
-                  const terminal = order.length > 0 ? order[order.length - 1] : nodesRef.current[0]?.id;
-                  if (terminal) handlePlay(terminal, true);
-                }}
+        onPlayAll={() => {
+          const graph = buildGraph(nodesRef.current, edgesRef.current);
+          const order = getExecutionOrder(nodesRef.current[0]?.id || "", graph);
+          const terminal = order.length > 0 ? order[order.length - 1] : nodesRef.current[0]?.id;
+          if (terminal) handlePlay(terminal, true);
+        }}
         isExecuting={isExecuting}
       />
       <div className={`flow-area ${isExecuting ? "flow-executing" : ""}`}>
@@ -282,7 +284,7 @@ function Flow() {
           onPaneClick={onPaneClick}
           onInit={onInit}
           nodeTypes={nodeTypes}
-          connectionLineStyle={{ stroke: cssVar("--edge-connecting"), strokeWidth: 3 }}
+          connectionLineStyle={{ stroke: cssVar("--edge-connecting") || "#5e5ce6", strokeWidth: 3 }}
           fitView
           fitViewOptions={{ minZoom: 0.1, maxZoom: 4 }}
           minZoom={0.05}
@@ -324,20 +326,31 @@ function Flow() {
       />
       {modal &&
         createPortal(
-          <ModalEditor
-            title={modal.title}
-            value={modal.value}
-            onChange={(val) => {
-              modal.onChange(val);
-              if (!modal.readOnly) triggerSave();
-            }}
-            onClose={() => {
-              saveImmediately();
-              setModal(null);
-            }}
-            language={modal.language}
-            readOnly={modal.readOnly}
-          />,
+          modal.type === "settings" ? (
+            <NodeSettingsModal
+              title={modal.title}
+              settings={modal.settings}
+              onClose={() => {
+                saveImmediately();
+                setModal(null);
+              }}
+            />
+          ) : (
+            <ModalEditor
+              title={modal.title}
+              value={modal.value}
+              onChange={(val) => {
+                modal.onChange(val);
+                if (!modal.readOnly) triggerSave();
+              }}
+              onClose={() => {
+                saveImmediately();
+                setModal(null);
+              }}
+              language={modal.language}
+              readOnly={modal.readOnly}
+            />
+          ),
           document.body
         )}
     </div>

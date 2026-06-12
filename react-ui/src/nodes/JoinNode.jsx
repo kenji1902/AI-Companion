@@ -2,6 +2,7 @@ import React from "react";
 import { Handle, Position } from "reactflow";
 import { GitMerge } from "lucide-react";
 import { useNodeMeta } from "./shared/useNodeMeta";
+import { useNodeSettings } from "./shared/useNodeSettings";
 import { useVariableInputs } from "./features/VariableInputs/useVariableInputs";
 import { VariableInputHandles } from "./features/VariableInputs/VariableInputHandles";
 import { useDynamicOutputs } from "./features/DynamicOutputs/useDynamicOutputs";
@@ -43,6 +44,7 @@ export const executor = {
       inputs,
       outputs: outputMap,
       code: data.code || "",
+      includeInResults: data.includeInResults !== false,
     };
   },
   serializeConfig(node) {
@@ -57,6 +59,7 @@ export const executor = {
         return acc;
       }, {}),
       code: data.code || "",
+      includeInResults: data.includeInResults !== false,
     };
   },
   deserializeConfig(config) {
@@ -70,6 +73,7 @@ export const executor = {
       })),
       outputs: Object.keys(outputs).map((name) => ({ name })),
       code: config.code || "",
+      includeInResults: config.includeInResults !== false,
     };
   },
   execute(nodeId, nodeType, nodeLabel, inputs, config, onStdout) {
@@ -79,13 +83,15 @@ export const executor = {
 
 export default function JoinNode({ data, selected }) {
   const { label, description, executing, openLabelModal, openDescModal } = useNodeMeta(data);
+  const { includeInResults, openSettings } = useNodeSettings(data);
   const inputs = useVariableInputs(data);
   const outputs = useDynamicOutputs(data);
   const code = useCodeEditor(data);
 
   return (
     <div className={`custom-node join-node ${selected ? "selected" : ""} ${executing ? "executing" : ""}`}>
-      <HeaderSection icon={GitMerge} label={label} data={data} openLabelModal={openLabelModal} />
+      <HeaderSection icon={GitMerge} label={label} data={data} openLabelModal={openLabelModal}
+        openSettings={() => openSettings(label)} />
 
       <div className="node-body node-feature-body">
         <DescriptionSection description={description} onEdit={openDescModal} />

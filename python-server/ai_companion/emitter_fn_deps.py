@@ -78,8 +78,9 @@ def emit_fn_dependency_block(source_id, fn_name, is_async,
     # Build the "if not in results" body
     exec_body = []
 
-        # Save consumer's _inputs, then let resolve_inputs_stmts create fresh _inputs
+    # Save consumer's _inputs, then let resolve_inputs_stmts create fresh _inputs
     # so we don't overwrite the consumer's fn-handle values already in _inputs
+    # fn_inputs_var = _inputs 
     exec_body.append(
         ast.Assign(
             targets=[ast.Name(id=fn_inputs_var, ctx=ast.Store())],
@@ -104,6 +105,8 @@ def emit_fn_dependency_block(source_id, fn_name, is_async,
     for varname, vardef in source_var_defs.items():
         default_val = vardef.get("default", "")
         exec_body.append(
+            # if varname not in _inputs:
+            #   _inputs[varname] = default_val
             ast.If(
                 test=ast.Compare(
                     left=ast.Constant(varname),

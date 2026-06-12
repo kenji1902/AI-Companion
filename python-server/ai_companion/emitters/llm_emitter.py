@@ -2,7 +2,7 @@
 LLM node emitter.
 Emits AST statements that call an LLM (Ollama or DeepSeek) with system prompt
 and user message, supporting tool calls, variable interpolation, function handles,
-and async execution.
+async execution, and streaming output.
 """
 
 import ast
@@ -32,6 +32,7 @@ class LlmEmitter(BaseEmitter):
         static_system_prompt = config.get("systemPrompt", "")
         static_user_message = config.get("userMessage", "")
         async_mode = config.get("asyncMode", False)
+        stream_output = config.get("streamOutput", False)
 
         stmts = []
 
@@ -65,11 +66,120 @@ class LlmEmitter(BaseEmitter):
                 )
             )
 
-        # Step 4: Call the LLM (async or sync)
-        if async_mode:
-            # Async mode: store the Future in result directly.
-            # _async_run_llm returns a Future[(output, error)].
-            # Downstream fn-handle consumers resolve it via _resolve_fn_dependency.
+        # Step 4: Build the on_stdout lambda for streaming support
+        _on_stdout_var = ast.IfExp(
+            test=ast.Call(
+                func=ast.Attribute(
+                    value=ast.Name(id="_callbacks", ctx=ast.Load()),
+                    attr="get",
+                    ctx=ast.Load(),
+                ),
+                args=[ast.Constant("on_node_stdout")],
+                keywords=[],
+            ),
+            body=ast.Lambda(
+                args=ast.arguments(
+                    posonlyargs=[],
+                    args=[ast.arg(arg="line")],
+                    kwonlyargs=[],
+                    kw_defaults=[],
+                    defaults=[],
+                ),
+                body=ast.Call(
+                    func=ast.Subscript(
+                        value=ast.Name(id="_callbacks", ctx=ast.Load()),
+                        slice=ast.Constant("on_node_stdout"),
+                        ctx=ast.Load(),
+                    ),
+                    args=[ast.Constant(node_id),
+                          ast.Name(id="line", ctx=ast.Load())],
+                    keywords=[],
+                ),
+            ),
+            orelse=ast.Constant(None),
+        )
+
+        # Step 5: Call the LLM (streaming, async, or sync)
+        if stream_output:
+            # Streaming mode: use _run_llm_stream generator with on_node_stdout callback
+            if async_mode:
+                # Async streaming: run in thread pool, stream via on_node_stdout,
+                # return Future for final (output, error)
+                stmts.append(
+                    ast.Assign(
+                        targets=[ast.Name(id="_llm_future", ctx=ast.Store())],
+                        value=ast.Call(
+                            func=ast.Name(id="_async_run_llm_stream", ctx=ast.Load()),
+                            args=[
+                                ast.Name(id="_model", ctx=ast.Load()),
+                                ast.Name(id="_ollama_model", ctx=ast.Load()),
+                                ast.Name(id="_deepseek_model", ctx=ast.Load()),
+                                ast.Name(id="_static_system_prompt", ctx=ast.Load()),
+                                ast.Name(id="_static_user_message", ctx=ast.Load()),
+                                ast.Name(id="_tool_configs", ctx=ast.Load()),
+                                ast.Name(id="_inputs", ctx=ast.Load()),
+                                _on_stdout_var,
+                            ],
+                            keywords=[],
+                        ),
+                    )
+                )
+                outputs_dict = ast.Dict(
+                    keys=[ast.Constant("output")],
+                    values=[ast.Name(id="_llm_future", ctx=ast.Load())],
+                )
+                error_expr = ast.Constant(None)
+            else:
+                # Sync streaming: consume the generator to stream tokens via callback,
+                # collect final (output, error) tuple.
+                # The generator yields tokens (sent via on_node_stdout),
+                # and the final value is (output, error).
+                stmts.append(
+                    ast.Assign(
+                        targets=[ast.Name(id="_llm_stream_gen", ctx=ast.Store())],
+                        value=ast.Call(
+                            func=ast.Name(id="_run_llm_stream", ctx=ast.Load()),
+                            args=[
+                                ast.Name(id="_model", ctx=ast.Load()),
+                                ast.Name(id="_ollama_model", ctx=ast.Load()),
+                                ast.Name(id="_deepseek_model", ctx=ast.Load()),
+                                ast.Name(id="_static_system_prompt", ctx=ast.Load()),
+                                ast.Name(id="_static_user_message", ctx=ast.Load()),
+                                ast.Name(id="_tool_configs", ctx=ast.Load()),
+                                ast.Name(id="_inputs", ctx=ast.Load()),
+                                _on_stdout_var,
+                            ],
+                            keywords=[],
+                        ),
+                    )
+                )
+                # Consume the generator: tokens dispatched via _on_stdout,
+                # final yield is (output, error) tuple
+                stmts.append(
+                    ast.Assign(
+                        targets=[
+                            ast.Tuple(
+                                elts=[
+                                    ast.Name(id="_llm_output", ctx=ast.Store()),
+                                    ast.Name(id="_llm_error", ctx=ast.Store()),
+                                ],
+                                ctx=ast.Store(),
+                            )
+                        ],
+                        value=ast.Call(
+                            func=ast.Name(id="_consume_stream", ctx=ast.Load()),
+                            args=[ast.Name(id="_llm_stream_gen", ctx=ast.Load())],
+                            keywords=[],
+                        ),
+                    )
+                )
+                outputs_dict = ast.Dict(
+                    keys=[ast.Constant("output")],
+                    values=[ast.Name(id="_llm_output", ctx=ast.Load())],
+                )
+                error_expr = ast.Name(id="_llm_error", ctx=ast.Load())
+        elif async_mode:
+            # Async mode (non-streaming): store the Future in result directly.
             stmts.append(
                 ast.Assign(
                     targets=[ast.Name(id="_llm_future", ctx=ast.Store())],
@@ -92,9 +202,9 @@ class LlmEmitter(BaseEmitter):
                 keys=[ast.Constant("output")],
                 values=[ast.Name(id="_llm_future", ctx=ast.Load())],
             )
-            # Error will be resolved when the Future is consumed
             error_expr = ast.Constant(None)
         else:
+            # Sync mode (non-streaming)
             stmts.append(
                 ast.Assign(
                     targets=[
@@ -127,7 +237,7 @@ class LlmEmitter(BaseEmitter):
             )
             error_expr = ast.Name(id="_llm_error", ctx=ast.Load())
 
-        # Step 5: Store result
+        # Step 6: Store result
         if async_mode:
             log_response = ast.Name(id="_llm_future", ctx=ast.Load())
         else:

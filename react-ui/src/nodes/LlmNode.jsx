@@ -1,17 +1,18 @@
 import React from "react";
-import { Bot, Zap } from "lucide-react";
+import { Bot } from "lucide-react";
 import { Handle, Position } from "reactflow";
 import { useNodeMeta } from "./shared/useNodeMeta";
+import { useNodeSettings } from "./shared/useNodeSettings";
 import { DescriptionSection } from "./features/Description/DescriptionSection";
 import { HeaderSection } from "./features/Header/HeaderSection";
 import { VariableInputHandles } from "./features/VariableInputs/VariableInputHandles";
 import { useVariableInputs } from "./features/VariableInputs/useVariableInputs";
 import { FunctionInputHandles } from "./features/FunctionInputs/FunctionInputHandles";
 import { useFunctionInputs } from "./features/FunctionInputs/useFunctionInputs";
-import { executeNode } from "../services/api";
+import { executeNodeStream } from "../services/api";
 
 export const executor = {
-    buildConfig(node) {
+        buildConfig(node) {
     const data = node.data || {};
     return {
       inputs: {
@@ -29,6 +30,8 @@ export const executor = {
       userMessage: data.userMessage || "",
       tools: data.tools || {},
       asyncMode: data.asyncMode || false,
+      streamOutput: data.streamOutput !== false,
+      includeInResults: data.includeInResults !== false,
     };
   },
   serializeConfig(node) {
@@ -49,6 +52,8 @@ export const executor = {
       userMessage: data.userMessage || "",
       tools: data.tools || {},
       asyncMode: data.asyncMode || false,
+      streamOutput: data.streamOutput !== false,
+      includeInResults: data.includeInResults !== false,
       functionInputs: data.functionInputs || [],
     };
   },
@@ -70,11 +75,28 @@ export const executor = {
       tools: config.tools || {},
       variables: variables.length > 0 ? variables : undefined,
       asyncMode: config.asyncMode || false,
+      streamOutput: config.streamOutput !== false,
+      includeInResults: config.includeInResults !== false,
       functionInputs: config.functionInputs || [],
     };
   },
-  execute(nodeId, nodeType, nodeLabel, inputs, config, onStdout) {
-    return executeNode(nodeId, nodeType, nodeLabel, inputs, config);
+    execute(nodeId, nodeType, nodeLabel, inputs, config, onStdout) {
+    return new Promise((resolve, reject) => {
+      const stream = executeNodeStream(nodeId, nodeType, nodeLabel, inputs, config);
+
+      stream.onStdout((line) => {
+        onStdout?.(line);
+      });
+
+      stream.onResult((result) => {
+        resolve(result);
+      });
+
+      stream.onError((err) => {
+        // Fallback to regular execute
+        reject(err);
+      });
+    });
   },
 };
 
@@ -110,6 +132,7 @@ function ToolRow({ name, config, onEdit, onToggle, onRemove }) {
 
 export default function LlmNode({ data, selected }) {
   const { label, description, executing, openLabelModal, openDescModal } = useNodeMeta(data);
+  const { includeInResults, openSettings } = useNodeSettings(data);
 
     const model = data.model || "ollama";
   const ollamaModel = data.ollamaModel || "mistral";
@@ -119,12 +142,37 @@ export default function LlmNode({ data, selected }) {
   const tools = data.tools || {};
   const inputs = useVariableInputs(data);
   const fnInputs = useFunctionInputs(data);
-  const asyncMode = data.asyncMode || false;
+    const asyncMode = data.asyncMode || false;
+  const streamOutput = data.streamOutput !== false; // default enabled
 
   const update = (changes) => data.onUpdate?.({ ...data, ...changes });
 
   const toggleAsync = () => {
     update({ asyncMode: !asyncMode });
+  };
+
+  const openSettingsModal = () => {
+    data.openModal?.({
+      type: "settings",
+      nodeId: data.nodeId,
+      title: `${label} Settings`,
+      settings: [
+        {
+          id: "streamOutput",
+          label: "Streaming Output",
+          description: "When enabled, tokens stream in real-time to the results panel",
+          value: streamOutput,
+          onChange: (val) => update({ streamOutput: val }),
+        },
+        {
+          id: "includeInResults",
+          label: "Include in Results",
+          description: "Show this node's output in the execution results panel",
+          value: includeInResults,
+          onChange: (val) => update({ includeInResults: val }),
+        },
+      ],
+    });
   };
 
   const addTool = () => {
@@ -180,16 +228,16 @@ export default function LlmNode({ data, selected }) {
   return (
     <div className={`custom-node llm-node ${selected ? "selected" : ""} ${executing ? "executing" : ""}`}>
             <HeaderSection icon={Bot} label={label} data={data} openLabelModal={openLabelModal}
-        asyncMode={asyncMode} onToggleAsync={toggleAsync} />
+              asyncMode={asyncMode} onToggleAsync={toggleAsync} openSettings={openSettingsModal} />
 
-      <div className="node-body node-feature-body">
-        <DescriptionSection description={description} onEdit={openDescModal} />
+            <div className="node-body node-feature-body">
+              <DescriptionSection description={description} onEdit={openDescModal} />
 
-                {/* Variable inputs — same as transform node */}
-        <VariableInputHandles {...inputs} />
-        <FunctionInputHandles {...fnInputs} />
+                      {/* Variable inputs — same as transform node */}
+              <VariableInputHandles {...inputs} />
+              <FunctionInputHandles {...fnInputs} />
 
-        {/* Model selector */}
+              {/* Model selector */}
         <div className="node-feature-section">
           <div className="node-feature-section-header">
             <span>Model</span>
@@ -221,7 +269,7 @@ export default function LlmNode({ data, selected }) {
           </div>
         </div>
 
-        {/* System Prompt — clickable text + output handle */}
+                {/* System Prompt — clickable text + output handle */}
         <div className="node-feature-section">
           <div className="node-feature-section-header">
             <span>System Prompt</span>

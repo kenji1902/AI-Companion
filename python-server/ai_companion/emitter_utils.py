@@ -204,23 +204,23 @@ def on_node_result_call(node_id):
     """
     Build: if _callbacks.get("on_node_result"): _callbacks["on_node_result"](results["{node_id}"])
     """
-    test = ast.Call(
-        func=ast.Attribute(
-            value=ast.Call(
-                func=ast.Attribute(
-                    value=ast.Name(id="_callbacks", ctx=ast.Load()),
-                    attr="get",
-                    ctx=ast.Load(),
-                ),
-                args=[ast.Constant("on_node_result")],
-                keywords=[],
-            ),
-            attr="__bool__",
-            ctx=ast.Load(),
-        ),
-        args=[],
-        keywords=[],
-    )
+    # test = ast.Call(
+    #     func=ast.Attribute(
+    #         value=ast.Call(
+    #             func=ast.Attribute(
+    #                 value=ast.Name(id="_callbacks", ctx=ast.Load()),
+    #                 attr="get",
+    #                 ctx=ast.Load(),
+    #             ),
+    #             args=[ast.Constant("on_node_result")],
+    #             keywords=[],
+    #         ),
+    #         attr="__bool__",
+    #         ctx=ast.Load(),
+    #     ),
+    #     args=[],
+    #     keywords=[],
+    # )
     # Simpler: just use if _callbacks.get("on_node_result"):
     return ast.If(
         test=ast.Call(

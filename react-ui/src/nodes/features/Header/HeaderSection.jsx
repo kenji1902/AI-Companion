@@ -1,9 +1,9 @@
 import React from "react";
-import { SkipForward, RotateCcw, Zap } from "lucide-react";
+import { SkipForward, RotateCcw, Zap, Settings } from "lucide-react";
 import PlayButton from "../../../components/PlayButton";
 
 /**
- * Reusable node header with icon, clickable label, skip toggle, async toggle, and play button.
+ * Reusable node header with icon, clickable label, skip toggle, async toggle, settings, and play button.
  * Each node passes its own icon component via the `icon` prop.
  *
  * @param {React.ComponentType} icon - Lucide icon component
@@ -12,8 +12,9 @@ import PlayButton from "../../../components/PlayButton";
  * @param {function} openLabelModal - Callback to open label editor
  * @param {boolean} asyncMode - Whether the node is in async mode (optional)
  * @param {function} onToggleAsync - Callback to toggle async mode (optional)
+ * @param {function} openSettings - Callback to open node settings modal (optional)
  */
-export function HeaderSection({ icon: Icon, label, data, openLabelModal, asyncMode, onToggleAsync }) {
+export function HeaderSection({ icon: Icon, label, data, openLabelModal, asyncMode, onToggleAsync, openSettings }) {
   const isSkipped = data?.skip;
 
   return (
@@ -35,6 +36,17 @@ export function HeaderSection({ icon: Icon, label, data, openLabelModal, asyncMo
         >
           <Zap size={14} />
           <span>{asyncMode ? "Async" : "Sync"}</span>
+        </button>
+      )}
+
+      {/* Settings button (only shown if openSettings is provided) */}
+      {openSettings && (
+        <button
+          className="settings-btn"
+          onClick={openSettings}
+          title="Node settings"
+        >
+          <Settings size={14} />
         </button>
       )}
 

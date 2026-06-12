@@ -372,7 +372,9 @@
 /* -- Function handles (fn-handles) and async output handles -- */
 
 /* Fn-handle target: orange/amber to distinguish from regular variable inputs */
-.fn-handle {
+.fn-handle,
+.transform-node .react-flow__handle.fn-handle,
+.llm-node .react-flow__handle.fn-handle {
   border-color: #ff9f0a !important;
   background: #ff9f0a !important;
 }
@@ -386,7 +388,9 @@
 }
 
 /* Async output handle: cyan/electric blue */
-.async-handle {
+.async-handle,
+.transform-node .react-flow__handle.async-handle,
+.llm-node .react-flow__handle.async-handle {
   border-color: #5ec4ff !important;
   background: #5ec4ff !important;
 }
@@ -452,6 +456,31 @@
   gap: 4px;
   margin-left: auto;
   flex-shrink: 0;
+}
+
+/* -- Settings button in node header -- */
+
+.settings-btn {
+  width: 26px;
+  height: 26px;
+  border: 2px solid var(--border-muted);
+  border-radius: 6px;
+  background: var(--bg-hover);
+  color: var(--text-dim);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: all 0.12s ease;
+  padding: 0;
+  line-height: 1;
+}
+
+.settings-btn:hover {
+  color: var(--text-secondary);
+  border-color: var(--text-secondary);
+  background: var(--bg-canvas);
 }
 
 /* -- Skip toggle button in node header -- */
@@ -714,4 +743,72 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Ensure the LLM output handle (right side) does not overlap with connectable area */
+.system-prompt-row .react-flow__handle-right {
+  right: -26px !important;
+  z-index: 10;
+}
+
+/* -- Streaming toggle -- */
+.streaming-toggle-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.streaming-toggle-row .node-feature-toggle-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.streaming-toggle-row .node-feature-toggle-checkbox {
+  appearance: none;
+  width: 36px;
+  height: 20px;
+  border: 2px solid var(--border-muted);
+  border-radius: 10px;
+  background: var(--bg-canvas);
+  cursor: pointer;
+  position: relative;
+  transition: all 0.2s ease;
+  flex-shrink: 0;
+}
+
+.streaming-toggle-row .node-feature-toggle-checkbox::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--text-dim);
+  transition: all 0.2s ease;
+}
+
+.streaming-toggle-row .node-feature-toggle-checkbox:checked {
+  border-color: #5ec4ff;
+  background: rgba(94, 196, 255, 0.15);
+}
+
+.streaming-toggle-row .node-feature-toggle-checkbox:checked::after {
+  left: 18px;
+  background: #5ec4ff;
+}
+
+.streaming-toggle-row .toggle-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.streaming-toggle-row .node-feature-hint {
+  font-size: 11px;
+  color: var(--text-dim);
+  font-weight: 400;
 }

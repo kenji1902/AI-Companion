@@ -2,6 +2,7 @@ import React from "react";
 import { Handle, Position } from "reactflow";
 import { ArrowLeftRight } from "lucide-react";
 import { useNodeMeta } from "./shared/useNodeMeta";
+import { useNodeSettings } from "./shared/useNodeSettings";
 import { useVariableInputs } from "./features/VariableInputs/useVariableInputs";
 import { VariableInputHandles } from "./features/VariableInputs/VariableInputHandles";
 import { useFunctionInputs } from "./features/FunctionInputs/useFunctionInputs";
@@ -36,9 +37,10 @@ export const executor = {
       outputs: outputMap,
       code: data.code || "",
       asyncMode: data.asyncMode || false,
+      includeInResults: data.includeInResults !== false,
     };
   },
-    serializeConfig(node) {
+  serializeConfig(node) {
     const data = node.data || {};
     return {
       inputs: {
@@ -54,6 +56,7 @@ export const executor = {
       code: data.code || "",
       asyncMode: data.asyncMode || false,
       functionInputs: data.functionInputs || [],
+      includeInResults: data.includeInResults !== false,
     };
   },
   deserializeConfig(config) {
@@ -69,6 +72,7 @@ export const executor = {
       code: config.code || "",
       asyncMode: config.asyncMode || false,
       functionInputs: config.functionInputs || [],
+      includeInResults: config.includeInResults !== false,
     };
   },
   execute(nodeId, nodeType, nodeLabel, inputs, config, onStdout) {
@@ -92,6 +96,7 @@ export const executor = {
 
 export default function TransformNode({ data, selected }) {
   const { label, description, executing, openLabelModal, openDescModal } = useNodeMeta(data);
+  const { includeInResults, openSettings } = useNodeSettings(data);
   const inputs = useVariableInputs(data);
   const fnInputs = useFunctionInputs(data);
   const outputs = useDynamicOutputs(data);
@@ -104,7 +109,7 @@ export default function TransformNode({ data, selected }) {
   };
 
   return (
-    <div className={`custom-node transform-node ${selected ? "selected" : ""} ${executing ? "executing" : ""}`}>
+    <div key={`async-${asyncMode}`} className={`custom-node transform-node ${selected ? "selected" : ""} ${executing ? "executing" : ""}`}>
       {/* Default input handle */}
       <Handle
         key="default-input"
@@ -114,15 +119,15 @@ export default function TransformNode({ data, selected }) {
         style={{ top: 25 }}
       />
 
-            <HeaderSection icon={ArrowLeftRight} label={label} data={data} openLabelModal={openLabelModal}
-        asyncMode={asyncMode} onToggleAsync={toggleAsync} />
+      <HeaderSection icon={ArrowLeftRight} label={label} data={data} openLabelModal={openLabelModal}
+        asyncMode={asyncMode} onToggleAsync={toggleAsync} openSettings={() => openSettings(label)} />
 
       <div className="node-body node-feature-body">
         <DescriptionSection description={description} onEdit={openDescModal} />
 
         <VariableInputHandles {...inputs} />
         <FunctionInputHandles {...fnInputs} />
-                <DynamicOutputHandles {...outputs} asyncMode={asyncMode} />
+        <DynamicOutputHandles {...outputs} asyncMode={asyncMode} />
 
         <CodeEditorPreview code={code.code} onOpen={code.openEditor} />
       </div>
