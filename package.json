@@ -13,7 +13,13 @@
     "build:react": "cd react-ui && npm run build",
     "start:node": "cd node-server && npm start",
     "start": "concurrently \"npm run start:node\"",
-    "dev:python": "cd python-server && .venv\\Scripts\\python run.py"
+    "dev:python": "cd python-server && .venv\\Scripts\\python run.py",
+    "tts:edge": "cd python-server && .venv\\Scripts\\python tts_servers\\edge_tts_server.py --port 5010",
+    "tts:edge:voices": "cd python-server && .venv\\Scripts\\python tts_servers\\edge_tts_server.py --list-voices",
+    "tts:piper": "cd python-server && .venv\\Scripts\\python tts_servers\\piper_server.py --model path/to/model.onnx --port 5010",
+    "dev:all": "concurrently \"npm run dev:node\" \"npm run dev:react\" \"npm run dev:python\" \"npm run tts:edge\"",
+    "kill": "powershell -ExecutionPolicy Bypass -File scripts/kill-ports.ps1 -All",
+    "kill:ports": "powershell -ExecutionPolicy Bypass -File scripts/kill-ports.ps1"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

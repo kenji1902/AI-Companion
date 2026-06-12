@@ -132,11 +132,12 @@ export function executeNodeStream(nodeId, nodeType, nodeLabel, inputs, config) {
  * @returns {object} - { onNodeResult, onComplete, onError, onOrder }
  */
 export function executeFlow(startNodeId, nodes, edges, options = {}) {
-  const callbacks = {
+    const callbacks = {
     onOrder: () => { },
     onNodeStart: () => { },
     onNodeResult: () => { },
     onStdout: () => { },
+    onTts: () => { },
     onComplete: () => { },
     onError: () => { },
   };
@@ -186,8 +187,11 @@ export function executeFlow(startNodeId, nodes, edges, options = {}) {
                 case "node_result":
                   callbacks.onNodeResult(msg.data);
                   break;
-                case "stdout":
+                                case "stdout":
                   callbacks.onStdout(msg.data.node_id, msg.data.line);
+                  break;
+                case "tts":
+                  callbacks.onTts(msg.data.node_id, msg.data.token);
                   break;
                 case "complete":
                   callbacks.onComplete();
@@ -214,6 +218,7 @@ export function executeFlow(startNodeId, nodes, edges, options = {}) {
     onNodeStart: (cb) => { callbacks.onNodeStart = cb; },
     onNodeResult: (cb) => { callbacks.onNodeResult = cb; },
     onStdout: (cb) => { callbacks.onStdout = cb; },
+    onTts: (cb) => { callbacks.onTts = cb; },
     onComplete: (cb) => { callbacks.onComplete = cb; },
     onError: (cb) => { callbacks.onError = cb; },
   };

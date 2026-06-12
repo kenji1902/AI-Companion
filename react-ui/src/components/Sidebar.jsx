@@ -1,6 +1,6 @@
 import React from "react";
 import "../styles/Sidebar.css";
-import { ArrowUpFromDot, Bot, ArrowLeftRight, ArrowDownToDot, GitFork, GitMerge } from "lucide-react";
+import { ArrowUpFromDot, Bot, ArrowLeftRight, ArrowDownToDot, GitFork, GitMerge, Volume2 } from "lucide-react";
 
 const ICON_MAP = {
   inputNode: ArrowUpFromDot,
@@ -9,6 +9,7 @@ const ICON_MAP = {
   outputNode: ArrowDownToDot,
   splitterNode: GitFork,
   joinNode: GitMerge,
+  voiceNode: Volume2,
 };
 
 const nodeTypesList = [
@@ -17,6 +18,7 @@ const nodeTypesList = [
   { type: "transformNode", label: "Transform", iconClass: "transform-icon", desc: "Process data" },
   { type: "splitterNode", label: "Splitter", iconClass: "splitter-icon", desc: "Fan-out to parallel branches" },
   { type: "joinNode", label: "Join", iconClass: "join-icon", desc: "Merge parallel results" },
+  { type: "voiceNode", label: "Voice", iconClass: "voice-icon", desc: "Text-to-speech (TTS)" },
   { type: "outputNode", label: "Output", iconClass: "output-icon", desc: "Result" },
 ];
 

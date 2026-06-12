@@ -12,7 +12,7 @@ import { useFunctionInputs } from "./features/FunctionInputs/useFunctionInputs";
 import { executeNodeStream } from "../services/api";
 
 export const executor = {
-        buildConfig(node) {
+  buildConfig(node) {
     const data = node.data || {};
     return {
       inputs: {
@@ -57,7 +57,7 @@ export const executor = {
       functionInputs: data.functionInputs || [],
     };
   },
-    deserializeConfig(config) {
+  deserializeConfig(config) {
     if (!config) return {};
     const inputs = config.inputs || {};
     const variables = Object.entries(inputs)
@@ -80,7 +80,7 @@ export const executor = {
       functionInputs: config.functionInputs || [],
     };
   },
-    execute(nodeId, nodeType, nodeLabel, inputs, config, onStdout) {
+  execute(nodeId, nodeType, nodeLabel, inputs, config, onStdout) {
     return new Promise((resolve, reject) => {
       const stream = executeNodeStream(nodeId, nodeType, nodeLabel, inputs, config);
 
@@ -134,7 +134,7 @@ export default function LlmNode({ data, selected }) {
   const { label, description, executing, openLabelModal, openDescModal } = useNodeMeta(data);
   const { includeInResults, openSettings } = useNodeSettings(data);
 
-    const model = data.model || "ollama";
+  const model = data.model || "ollama";
   const ollamaModel = data.ollamaModel || "mistral";
   const deepseekModel = data.deepseekModel || "deepseek-chat";
   const systemPrompt = data.systemPrompt || "";
@@ -142,7 +142,7 @@ export default function LlmNode({ data, selected }) {
   const tools = data.tools || {};
   const inputs = useVariableInputs(data);
   const fnInputs = useFunctionInputs(data);
-    const asyncMode = data.asyncMode || false;
+  const asyncMode = data.asyncMode || false;
   const streamOutput = data.streamOutput !== false; // default enabled
 
   const update = (changes) => data.onUpdate?.({ ...data, ...changes });
@@ -227,17 +227,17 @@ export default function LlmNode({ data, selected }) {
 
   return (
     <div className={`custom-node llm-node ${selected ? "selected" : ""} ${executing ? "executing" : ""}`}>
-            <HeaderSection icon={Bot} label={label} data={data} openLabelModal={openLabelModal}
-              asyncMode={asyncMode} onToggleAsync={toggleAsync} openSettings={openSettingsModal} />
+      <HeaderSection icon={Bot} label={label} data={data} openLabelModal={openLabelModal}
+        asyncMode={asyncMode} onToggleAsync={toggleAsync} openSettings={openSettingsModal} />
 
-            <div className="node-body node-feature-body">
-              <DescriptionSection description={description} onEdit={openDescModal} />
+      <div className="node-body node-feature-body">
+        <DescriptionSection description={description} onEdit={openDescModal} />
 
-                      {/* Variable inputs — same as transform node */}
-              <VariableInputHandles {...inputs} />
-              <FunctionInputHandles {...fnInputs} />
+        {/* Variable inputs — same as transform node */}
+        <VariableInputHandles {...inputs} />
+        <FunctionInputHandles {...fnInputs} />
 
-              {/* Model selector */}
+        {/* Model selector */}
         <div className="node-feature-section">
           <div className="node-feature-section-header">
             <span>Model</span>
@@ -269,7 +269,7 @@ export default function LlmNode({ data, selected }) {
           </div>
         </div>
 
-                {/* System Prompt — clickable text + output handle */}
+        {/* System Prompt — clickable text + output handle */}
         <div className="node-feature-section">
           <div className="node-feature-section-header">
             <span>System Prompt</span>
@@ -294,6 +294,24 @@ export default function LlmNode({ data, selected }) {
               id={asyncMode ? "output-async" : "output"}
               className={asyncMode ? "async-handle" : ""}
             />
+          </div>
+        </div>
+
+        {/* Voice Config — separate input from VoiceNode */}
+        <div className="node-feature-section">
+          <div className="node-feature-section-header">
+            <span>Voice Config</span>
+          </div>
+          <div className="system-prompt-row node-feature-row-with-handle">
+            <Handle
+              type="target"
+              position={Position.Left}
+              id="voice-config"
+              className="voice-handle"
+            />
+            <span className="system-prompt-text" style={{ color: "var(--text-dim)" }}>
+              Connect a VoiceNode here for TTS
+            </span>
           </div>
         </div>
 

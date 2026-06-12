@@ -180,6 +180,40 @@
   color: #000000;
 }
 
+/* Voice */
+.voice-node {
+  border-color: var(--accent-cyan);
+  background: var(--accent-cyan-bg);
+  min-width: 320px !important;
+}
+
+.voice-node:hover {
+  border-color: var(--accent-cyan-bright);
+}
+
+.voice-node.selected {
+  border-color: var(--accent-cyan);
+  box-shadow: 0 0 24px var(--accent-cyan-glow);
+}
+
+.voice-node .node-header-icon {
+  background: var(--accent-cyan);
+  color: #000000;
+}
+
+.voice-node .react-flow__handle {
+  border-color: var(--accent-cyan) !important;
+  background: var(--accent-cyan) !important;
+}
+
+.voice-node .react-flow__handle-connecting {
+  box-shadow: 0 0 20px var(--accent-cyan);
+}
+
+.voice-node.executing {
+  animation: node-loading-cyan 1s linear infinite;
+}
+
 /* Transform */
 .transform-node {
   border-color: var(--accent-purple);
@@ -414,6 +448,22 @@
   text-transform: uppercase;
   letter-spacing: 0.5px;
   flex-shrink: 0;
+}
+
+/* Voice handle — green/teal to match TTS theme */
+.voice-handle,
+.llm-node .react-flow__handle.voice-handle,
+.voice-node .react-flow__handle.voice-handle {
+  border-color: #34d399 !important;
+  background: #34d399 !important;
+}
+
+.voice-handle:hover {
+  box-shadow: 0 0 12px rgba(52, 211, 153, 0.6);
+}
+
+.react-flow__handle-connecting.voice-handle {
+  box-shadow: 0 0 20px rgba(52, 211, 153, 0.8);
 }
 
 /* -- Async/Sync toggle -- */

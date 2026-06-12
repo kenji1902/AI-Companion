@@ -30,6 +30,7 @@ from .graph_utils import find_all_reachable_nodes, find_downstream_nodes
 VAR_PREFIX = "var-"
 FN_PREFIX = "fn-"
 ASYNC_OUTPUT_HANDLE = "output-async"
+VOICE_CONFIG_HANDLE = "voice-config"
 
 # Path to compiler helper .py files
 _HELPERS_DIR = os.path.join(os.path.dirname(__file__), "compiler_helpers")
@@ -71,9 +72,13 @@ def build_input_schemas(node_map):
         schemas = []
         seen_target_keys = {}
         for edge in entry["upstream_edges"]:
+            target_handle = edge.get("targetHandle", "")
+            # Skip voice-config handles — they are resolved at compile time,
+            # not as regular input connections.
+            if target_handle == VOICE_CONFIG_HANDLE:
+                continue
             source_id = edge["source"]
             source_handle = edge.get("sourceHandle")
-            target_handle = edge.get("targetHandle", "")
             if target_handle and target_handle.startswith(VAR_PREFIX):
                 target_key = target_handle[len(VAR_PREFIX):]
             else:
@@ -196,7 +201,7 @@ def separate_function_handles(input_schemas, node_map):
     regular_schemas = {}
     async_output_map = {}
     
-        # First pass: detect async output handles
+    # First pass: detect async output handles
     # Async outputs can be "output-async" (LLM node) or "async-out-*" (transform dynamic outputs)
     for nid, entry in node_map.items():
         for edge in entry["downstream_edges"]:
@@ -216,6 +221,9 @@ def separate_function_handles(input_schemas, node_map):
                 if nid not in function_handle_map:
                     function_handle_map[nid] = []
                 function_handle_map[nid].append((source_id, fn_name, is_async))
+            elif target_key == "voice-config":
+                # voice-config handles are resolved at compile time, not runtime
+                continue
             else:
                 regular.append(schema)
         regular_schemas[nid] = regular
@@ -274,9 +282,35 @@ class PipelineCompiler:
         input_schemas = build_input_schemas(node_map)
         splitter_nodes = _identify_splitters(node_map)
 
-        # Separate function handles from regular handles
+                # Separate function handles from regular handles
         function_handle_map, function_only_nodes, regular_schemas, async_output_map = \
             separate_function_handles(input_schemas, node_map)
+
+        # --- Voice Config Detection ---
+        # Detect "voice-config" target handles on LLM nodes and resolve
+        # the connected VoiceNode's TTS configuration.
+        # VoiceNodes connected via voice-config are excluded from runtime execution
+        # (their config is read at compile time and injected into the LLM emitter).
+        voice_config_map = {}
+        for nid, entry in node_map.items():
+            for edge in entry["upstream_edges"]:
+                target_handle = edge.get("targetHandle", "")
+                if target_handle == VOICE_CONFIG_HANDLE:
+                    source_id = edge["source"]
+                    source_entry = node_map.get(source_id, {})
+                    source_node = source_entry.get("node", {})
+                    # Read the voice config from the VoiceNode's config
+                    source_config = source_node.get("config", {})
+                    voice_config_map[nid] = {
+                        "ttsUrl": source_config.get("ttsUrl", ""),
+                        "ttsApiKey": source_config.get("ttsApiKey", ""),
+                        "ttsModel": source_config.get("ttsModel", "suno/bark"),
+                        "ttsVoice": source_config.get("ttsVoice", "default"),
+                    }
+                    # Mark the source VoiceNode as function-only so it's excluded
+                    # from the main topological execution order
+                    function_only_nodes.add(source_id)
+                    break
 
         # Compute reachable nodes, EXCLUDING function-only nodes
         # (they execute on-demand by the node that has the fn-handle)
@@ -518,10 +552,13 @@ class PipelineCompiler:
                         ),
                     ),
                 ]
-                # Use the unified wrapper for skip/cache/callback/emitter
+                                # Use the unified wrapper for skip/cache/callback/emitter
                 # Pass function_handles if this node has them
+                # Pass voice_config if this node has a connected VoiceNode
                 emitter = get_emitter(ntype)
                 fn_handles = function_handle_map.get(nid, [])
+                voice_cfg = voice_config_map.get(nid)
+                
                 if fn_handles and emitter:
                     exec_stmts = wrap_node_execution(
                         nid, ntype, node, regular_schemas.get(nid, []),
@@ -531,6 +568,12 @@ class PipelineCompiler:
                         fn_schemas_map=regular_schemas,
                         async_output_map=async_output_map,
                         function_handle_map=function_handle_map,
+                        voice_config=voice_cfg,
+                    )
+                elif voice_cfg and emitter:
+                    exec_stmts = wrap_node_execution(
+                        nid, ntype, node, schemas, config, emitter,
+                        voice_config=voice_cfg,
                     )
                 else:
                     exec_stmts = wrap_node_execution(
@@ -555,10 +598,11 @@ class PipelineCompiler:
 
             main_func_stmts.extend(node_stmts)
 
-                # Build branch runner functions (added to module, not inside compiled_flow)
+                                # Build branch runner functions (added to module, not inside compiled_flow)
         self._add_branch_functions(
             module, splitter_nodes, node_map, input_schemas,
-            function_handle_map, regular_schemas, async_output_map
+            function_handle_map, regular_schemas, async_output_map,
+            voice_config_map
         )
 
         # Wait for all branch threads to complete before returning
@@ -796,7 +840,8 @@ class PipelineCompiler:
 
     def _add_branch_functions(self, module, splitter_nodes, node_map, input_schemas,
                                function_handle_map=None, regular_schemas=None,
-                               async_output_map=None):
+                               async_output_map=None,
+                               voice_config_map=None):
         """Add branch runner functions to the module as module-level FunctionDefs.
         
         Each branch function is a fully independent thread that executes nodes
@@ -1035,6 +1080,7 @@ class PipelineCompiler:
                         schemas = input_schemas.get(bnid, [])
                         emitter = get_emitter(bntype)
                         fn_handles = function_handle_map.get(bnid, [])
+                        voice_cfg = voice_config_map.get(bnid) if voice_config_map else None
                         if fn_handles and emitter:
                             try_body.extend(
                                 wrap_node_execution(
@@ -1046,6 +1092,15 @@ class PipelineCompiler:
                                     fn_schemas_map=regular_schemas,
                                     async_output_map=async_output_map,
                                     function_handle_map=function_handle_map,
+                                    voice_config=voice_cfg,
+                                )
+                            )
+                        elif voice_cfg and emitter:
+                            try_body.extend(
+                                wrap_node_execution(
+                                    bnid, bntype, bnode,
+                                    schemas, config, emitter,
+                                    voice_config=voice_cfg,
                                 )
                             )
                         else:

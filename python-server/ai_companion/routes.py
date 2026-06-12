@@ -161,6 +161,14 @@ async def api_run_flow(request: Request):
         def on_node_stdout(node_id, line):
             event_queue.put_nowait({"type": "stdout", "data": {"node_id": node_id, "line": line}})
 
+        def on_node_tts(node_id, token):
+            """
+            Dedicated TTS callback — receives LLM tokens as they stream out.
+            Uses a separate SSE event type 'tts' so the frontend can handle
+            TTS playback independently from text stdout, avoiding threading issues.
+            """
+            event_queue.put_nowait({"type": "tts", "data": {"node_id": node_id, "token": token}})
+
         def run_compiled_thread():
             """Execute the compiled script in a background thread."""
             try:
@@ -172,6 +180,7 @@ async def api_run_flow(request: Request):
                         "on_node_start": on_node_start,
                         "on_node_result": on_node_result,
                         "on_node_stdout": on_node_stdout,
+                        "on_node_tts": on_node_tts,
                     },
                 )
             except Exception as e:

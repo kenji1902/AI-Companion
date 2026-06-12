@@ -154,3 +154,28 @@ body {
   letter-spacing: 0.02em;
 }
 
+/* ─── TTS Indicator ─── */
+.tts-indicator {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  background: var(--accent-cyan-bg);
+  border: 1px solid var(--accent-cyan);
+  border-radius: 8px;
+  color: var(--accent-cyan-bright);
+  font-size: 12px;
+  font-weight: 600;
+  animation: tts-pulse 1.5s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes tts-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}
+

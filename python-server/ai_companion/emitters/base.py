@@ -15,7 +15,7 @@ class BaseEmitter:
     def emit(self, node_id: str, node: dict, inputs_schema: list, config: dict,
              function_handles=None, node_map=None, fn_schemas_map=None,
              async_output_map=None, function_handle_map=None,
-             regular_schemas_map=None) -> list:
+             regular_schemas_map=None, voice_config=None) -> list:
         """
         Emit AST statements for this node.
 
@@ -30,9 +30,11 @@ class BaseEmitter:
             async_output_map: Optional map of async source nodes
             function_handle_map: Optional map of node -> fn-handles (for recursive resolution)
             regular_schemas_map: Optional map of regular (non-fn) schemas
+            voice_config: Optional dict with TTS config (ttsUrl, ttsApiKey, ttsModel, ttsVoice)
 
         Returns:
             list[ast.stmt] - AST statements that, when executed, run this node's
             logic and store the result in results[node_id].
         """
         raise NotImplementedError(f"{self.node_type} must implement emit()")
+

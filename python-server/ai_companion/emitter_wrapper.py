@@ -22,7 +22,8 @@ def wrap_node_execution(node_id: str, node_type: str, node: dict,
                         function_handles=None, node_map=None,
                         fn_schemas_map=None, async_output_map=None,
                         function_handle_map=None,
-                        regular_schemas_map=None) -> list:
+                        regular_schemas_map=None,
+                        voice_config=None) -> list:
     """
     Build AST statements for executing a single node, including:
       - Cache check (if already in results, skip execution)
@@ -49,6 +50,7 @@ def wrap_node_execution(node_id: str, node_type: str, node: dict,
         async_output_map: Optional map of async source nodes
         function_handle_map: Optional map of node -> fn-handles (for recursive resolution)
         regular_schemas_map: Optional map of regular schemas
+        voice_config: Optional dict with TTS config for voice-enabled nodes
     
     Returns:
         list[ast.stmt]: Complete AST for executing this node
@@ -108,18 +110,24 @@ def wrap_node_execution(node_id: str, node_type: str, node: dict,
 
     # Emitter logic goes in the else branch of cache check
     if emitter:
-        if function_handles:
-            emitted = emitter.emit(
-                node_id, node, input_schemas, config,
-                function_handles=function_handles,
-                node_map=node_map,
-                fn_schemas_map=fn_schemas_map,
-                async_output_map=async_output_map,
-                function_handle_map=function_handle_map,
-                regular_schemas_map=regular_schemas_map,
-            )
-        else:
-            emitted = emitter.emit(node_id, node, input_schemas, config)
+        # Build emit kwargs, passing voice_config if available
+        emit_kwargs = {}
+        if function_handles is not None:
+            emit_kwargs['function_handles'] = function_handles
+        if node_map is not None:
+            emit_kwargs['node_map'] = node_map
+        if fn_schemas_map is not None:
+            emit_kwargs['fn_schemas_map'] = fn_schemas_map
+        if async_output_map is not None:
+            emit_kwargs['async_output_map'] = async_output_map
+        if function_handle_map is not None:
+            emit_kwargs['function_handle_map'] = function_handle_map
+        if regular_schemas_map is not None:
+            emit_kwargs['regular_schemas_map'] = regular_schemas_map
+        if voice_config is not None:
+            emit_kwargs['voice_config'] = voice_config
+
+        emitted = emitter.emit(node_id, node, input_schemas, config, **emit_kwargs)
         cache_check.orelse = [on_start_call] + emitted
     else:
         cache_check.orelse = [

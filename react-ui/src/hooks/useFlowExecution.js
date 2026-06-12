@@ -207,7 +207,20 @@ export function useFlowExecution(nodesRef, edgesRef) {
             );
           });
 
-          stream.onComplete(() => resolve());
+          stream.onTts((nid, token) => {
+            // TTS tokens are dispatched via a dedicated event channel.
+            // Forward to a custom event that audio service can pick up.
+            window.dispatchEvent(
+              new CustomEvent("ai-tts", { detail: { nodeId: nid, token } })
+            );
+          });
+
+          // Signal TTS to flush any remaining buffered text, then resolve
+          stream.onComplete(() => {
+            window.dispatchEvent(new CustomEvent("ai-tts-end"));
+            resolve();
+          });
+
           stream.onError((err) => reject(err));
         });
       } catch (err) {

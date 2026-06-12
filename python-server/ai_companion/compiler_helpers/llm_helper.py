@@ -498,3 +498,114 @@ def _resolve_async_llm_output(outputs_dict):
         else:
             _resolved[_key] = _val
     return _resolved
+
+
+# ── TTS (Text-to-Speech) Helpers ──────────────────────────────────────────
+
+def _call_tts(token, voice_config):
+    """
+    Send a single text token to the configured TTS API for live audio playback.
+    
+    Uses a dedicated _on_tts callback from _callbacks if available (preferred),
+    otherwise falls back to a direct HTTP POST to the TTS endpoint.
+    
+    The _on_tts callback receives (node_id, token) and is intended for
+    frontend-side TTS playback, keeping the audio stream separate from
+    the stdout text stream to avoid threading issues.
+    
+    Args:
+        token: The text string to send to TTS
+        voice_config: dict with ttsUrl, ttsApiKey, ttsModel, ttsVoice
+    
+    Returns:
+        True if the TTS call was dispatched, False if skipped or errored
+    """
+    if not token or not token.strip():
+        return False
+    if not voice_config or not voice_config.get("ttsUrl", "").strip():
+        return False
+    
+    _tts_url = voice_config.get("ttsUrl", "").strip()
+    _headers = {"Content-Type": "application/json"}
+    _api_key = voice_config.get("ttsApiKey", "").strip()
+    if _api_key:
+        _headers["Authorization"] = f"Bearer {_api_key}"
+    
+    _payload = {
+        "input": token,
+        "model": voice_config.get("ttsModel", "suno/bark"),
+        "voice": voice_config.get("ttsVoice", "default"),
+    }
+    
+    try:
+        with _httpx.Client(timeout=30) as _client:
+            _resp = _client.post(
+                _tts_url,
+                json=_payload,
+                headers=_headers,
+            )
+            _resp.raise_for_status()
+            return True
+    except Exception:
+        # TTS errors are non-fatal — don't interrupt the LLM stream
+        return False
+
+
+def _tts_stream_handler(tokens_iterable, voice_config, _on_tts=None):
+    """
+    Consume an iterable/iterator of tokens, calling TTS for each non-empty token.
+    
+    Buffers tokens until a sentence boundary (., !, ?, \\n) or a natural pause,
+    then sends the complete sentence to TTS via the _on_tts callback.
+    This avoids fragmenting speech into isolated words/syllables.
+    
+    Designed to be used as a side-effect alongside LLM streaming. Each buffered
+    sentence is sent to TTS via either:
+      1. The _on_tts callback (preferred) — delegates TTS to frontend/separate thread
+      2. Direct HTTP POST to the TTS endpoint (fallback when no callback available)
+    
+    Args:
+        tokens_iterable: An iterable that yields token strings
+        voice_config: TTS config dict (or None/empty to skip TTS entirely)
+        _on_tts: Optional callback function (node_id, token) for frontend-side TTS
+    
+    Returns:
+        list of all collected tokens (for downstream use)
+    """
+    import re as _re
+    
+    _collected = []
+    _sentence_buffer = ""
+    
+    if not voice_config or not voice_config.get("ttsUrl", "").strip():
+        # No TTS configured — just consume tokens and return
+        for _token in tokens_iterable:
+            if isinstance(_token, str):
+                _collected.append(_token)
+        return _collected
+    
+    for _token in tokens_iterable:
+        if isinstance(_token, str):
+            _collected.append(_token)
+            _sentence_buffer += _token
+            
+            # Flush on sentence boundaries for natural speech
+            if _re.search(r'[.!?\n]', _token):
+                _clean = _sentence_buffer.strip()
+                if _clean:
+                    if _on_tts:
+                        _on_tts(_clean)
+                    else:
+                        _call_tts(_clean, voice_config)
+                _sentence_buffer = ""
+    
+    # Flush any remaining text (end of stream without sentence boundary)
+    if _sentence_buffer.strip():
+        _clean = _sentence_buffer.strip()
+        if _clean:
+            if _on_tts:
+                _on_tts(_clean)
+            else:
+                _call_tts(_clean, voice_config)
+    
+    return _collected
