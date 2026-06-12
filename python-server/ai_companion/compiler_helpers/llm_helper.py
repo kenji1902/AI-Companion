@@ -553,14 +553,10 @@ def _call_tts(token, voice_config):
 
 def _tts_stream_handler(tokens_iterable, voice_config, _on_tts=None):
     """
-    Consume an iterable/iterator of tokens, calling TTS for each non-empty token.
+    Consume an iterable/iterator of tokens, calling TTS for each complete sentence.
     
-    Buffers tokens until a sentence boundary (., !, ?, \\n) or a natural pause,
-    then sends the complete sentence to TTS via the _on_tts callback.
-    This avoids fragmenting speech into isolated words/syllables.
-    
-    Designed to be used as a side-effect alongside LLM streaming. Each buffered
-    sentence is sent to TTS via either:
+    Uses the `stream2sentence` library to reliably batch streaming tokens into
+    sentence-level chunks. Each complete sentence is sent to TTS via either:
       1. The _on_tts callback (preferred) — delegates TTS to frontend/separate thread
       2. Direct HTTP POST to the TTS endpoint (fallback when no callback available)
     
@@ -572,76 +568,31 @@ def _tts_stream_handler(tokens_iterable, voice_config, _on_tts=None):
     Returns:
         list of all collected tokens (for downstream use)
     """
-    import re as _re
-    
+    from stream2sentence import generate_sentences as _generate_sentences
+
     _collected = []
-    _sentence_buffer = ""
-    _flush_pending = False
-    _max_buffer_chars = 500  # Safety limit: flush if buffer exceeds this
-    
+
     if not voice_config or not voice_config.get("ttsUrl", "").strip():
         # No TTS configured — just consume tokens and return
         for _token in tokens_iterable:
             if isinstance(_token, str):
                 _collected.append(_token)
         return _collected
-    
-    for _token in tokens_iterable:
-        if isinstance(_token, str):
-            _collected.append(_token)
-            _sentence_buffer += _token
-            
-            if _token == '\n':
-                # Newline always ends a sentence — flush now
-                _clean = _sentence_buffer.strip()
-                if _clean:
-                    if _on_tts:
-                        _on_tts(_clean)
-                    else:
-                        _call_tts(_clean, voice_config)
-                _sentence_buffer = ""
-                _flush_pending = False
-            elif _re.search(r'[.!?]', _token):
-                # Punctuation encountered — mark that a flush should happen
-                # when the NEXT token is a space/newline/end.
-                # This handles "!!!!" correctly: only the LAST ! before a
-                # space triggers the flush.
-                _flush_pending = True
-            elif _flush_pending and _token == ' ':
-                # Space after punctuation = end of sentence.
-                # Extract everything up to and including the last punctuation,
-                # send it to TTS, and keep any remaining text for the next sentence.
-                _match = _re.search(r'^(.+[.!?])\s', _sentence_buffer)
-                if _match:
-                    _sentence = _match.group(1).strip()
-                    if _sentence:
-                        if _on_tts:
-                            _on_tts(_sentence)
-                        else:
-                            _call_tts(_sentence, voice_config)
-                    # Keep text after the punctuation+space for next sentence
-                    _sentence_buffer = _sentence_buffer[len(_match.group(1)) + 1:]
-                _flush_pending = False
-            else:
-                _flush_pending = False
-            
-            # Safety: flush if buffer gets too long without a sentence boundary
-            if len(_sentence_buffer) > _max_buffer_chars:
-                _clean = _sentence_buffer.strip()
-                if _clean:
-                    if _on_tts:
-                        _on_tts(_clean)
-                    else:
-                        _call_tts(_clean, voice_config)
-                _sentence_buffer = ""
-    
-    # End of stream — flush whatever is left
-    if _sentence_buffer.strip():
-        _clean = _sentence_buffer.strip()
+
+    # stream2sentence expects an iterable of tokens (strings)
+    # It buffers them internally and yields complete sentences.
+    _token_stream = (t for t in tokens_iterable if isinstance(t, str))
+
+    for _sentence in _generate_sentences(
+        _token_stream,
+        minimum_sentence_length=5,  # Don't flush too early
+    ):
+        _clean = _sentence.strip()
         if _clean:
+            _collected.append(_clean)
             if _on_tts:
                 _on_tts(_clean)
             else:
                 _call_tts(_clean, voice_config)
-    
+
     return _collected

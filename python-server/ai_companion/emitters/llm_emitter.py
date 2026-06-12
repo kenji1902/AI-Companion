@@ -116,7 +116,7 @@ class LlmEmitter(BaseEmitter):
                     }),
                 )
             )
-            # Build _on_tts lambda: reads from _callbacks["on_node_tts"] if available
+                        # Build _on_tts lambda: reads from _callbacks["on_node_tts"] if available
             _on_tts_var = ast.IfExp(
                 test=ast.Call(
                     func=ast.Attribute(
@@ -141,8 +141,12 @@ class LlmEmitter(BaseEmitter):
                             slice=ast.Constant("on_node_tts"),
                             ctx=ast.Load(),
                         ),
-                        args=[ast.Constant(node_id),
-                              ast.Name(id="token", ctx=ast.Load())],
+                        args=[
+                            ast.Constant(node_id),
+                            ast.Name(id="token", ctx=ast.Load()),
+                            ast.Constant(_voice_config.get("ttsModel", "")),
+                            ast.Constant(_voice_config.get("ttsVoice", "")),
+                        ],
                         keywords=[],
                     ),
                 ),

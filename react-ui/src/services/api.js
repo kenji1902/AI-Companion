@@ -224,7 +224,7 @@ export function executeFlow(startNodeId, nodes, edges, options = {}) {
                   break;
                 case "tts":
                   console.log(msg.data.token);
-                  callbacks.onTts(msg.data.node_id, msg.data.token);
+                  callbacks.onTts(msg.data.node_id, msg.data.token, msg.data.model, msg.data.voice);
                   break;
                 case "complete":
                   callbacks.onComplete();

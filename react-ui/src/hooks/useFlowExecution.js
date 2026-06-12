@@ -207,11 +207,11 @@ export function useFlowExecution(nodesRef, edgesRef) {
             );
           });
 
-          stream.onTts((nid, token) => {
+          stream.onTts((nid, token, model, voice) => {
             // TTS tokens are dispatched via a dedicated event channel.
             // Forward to a custom event that audio service can pick up.
             window.dispatchEvent(
-              new CustomEvent("ai-tts", { detail: { nodeId: nid, token } })
+              new CustomEvent("ai-tts", { detail: { nodeId: nid, token, model, voice } })
             );
           });
 

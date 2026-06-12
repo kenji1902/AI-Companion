@@ -12,11 +12,12 @@
  */
 import { useEffect, useRef, useCallback, useState } from "react";
 
-export function useTtsServerAudio(ttsServerUrl = "http://localhost:5010/tts") {
+export function useTtsServerAudio() {
+  const [ttsServerUrl, setTtsServerUrl] = useState("http://localhost:5010/tts");
   const [isPlaying, setIsPlaying] = useState(false);
   const [queueLength, setQueueLength] = useState(0);
-  const audioRef = useRef(null);
-  const bufferRef = useRef("");
+    const audioRef = useRef(null);
+  const bufferRef = useRef({ text: "", model: "", voice: "" });
   const queueRef = useRef([]);
   const playingRef = useRef(false);
   const pendingFetchesRef = useRef(0);
@@ -68,20 +69,22 @@ export function useTtsServerAudio(ttsServerUrl = "http://localhost:5010/tts") {
     });
   }, []);
 
-  /**
+    /**
    * Fetch TTS audio for a text sentence, then queue it for playback.
+   * Uses model/voice from the event, or defaults to the piper model name.
    */
   const fetchForQueue = useCallback(
-    async (text) => {
+    async (text, model = "", voice = "") => {
       pendingFetchesRef.current++;
       try {
+        const payload = { input: text };
+        if (model) payload.model = model;
+        if (voice) payload.voice = voice;
+
         const res = await fetch(ttsServerUrl, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            input: text,
-            model: "en-US-JennyNeural",
-          }),
+          body: JSON.stringify(payload),
         });
 
         if (!res.ok) {
@@ -103,28 +106,30 @@ export function useTtsServerAudio(ttsServerUrl = "http://localhost:5010/tts") {
     [ttsServerUrl, playNext]
   );
 
-  /**
+    /**
    * Flush the current buffer as a complete sentence to the TTS queue.
    * Returns true if flushed, false if buffer was empty.
    */
   const flushBuffer = useCallback(() => {
-    const sentence = bufferRef.current.trim();
-    bufferRef.current = "";
+    const sentence = bufferRef.current.text.trim();
+    const model = bufferRef.current.model;
+    const voice = bufferRef.current.voice;
+    bufferRef.current = { text: "", model: "", voice: "" };
     if (sentence) {
-      fetchForQueue(sentence);
+      fetchForQueue(sentence, model, voice);
       return true;
     }
     return false;
   }, [fetchForQueue]);
 
-  /**
+    /**
    * Handle incoming TTS tokens from the LLM stream.
    * Accumulates tokens and flushes on sentence boundaries.
    * Also auto-flushes on a short timer if the stream pauses mid-sentence.
    */
   useEffect(() => {
     const handleTts = (event) => {
-      const { token } = event.detail;
+      const { token, model, voice } = event.detail;
       if (!token) return;
 
       // Reset the idle flush timer on each token
@@ -135,8 +140,16 @@ export function useTtsServerAudio(ttsServerUrl = "http://localhost:5010/tts") {
         flushBuffer();
       }, 3000); // Flush after 3s of silence
 
+      // Store the model/voice from the first token of a new sentence
+      if (!bufferRef.current.model && model) {
+        bufferRef.current.model = model;
+      }
+      if (!bufferRef.current.voice && voice) {
+        bufferRef.current.voice = voice;
+      }
+
       // Accumulate tokens
-      bufferRef.current += token;
+      bufferRef.current.text += token;
 
       // Flush on sentence boundaries for natural speech
       if (/[.!?\n]/.test(token)) {
@@ -144,7 +157,7 @@ export function useTtsServerAudio(ttsServerUrl = "http://localhost:5010/tts") {
       }
 
       // Auto-flush if buffer gets too long (no sentence boundary in a while)
-      if (bufferRef.current.length > 200) {
+      if (bufferRef.current.text.length > 200) {
         flushBuffer();
       }
     };
@@ -168,7 +181,7 @@ export function useTtsServerAudio(ttsServerUrl = "http://localhost:5010/tts") {
     };
   }, [flushBuffer]);
 
-  /**
+    /**
    * Stop all playback and clear all queues.
    */
   const stop = useCallback(() => {
@@ -183,7 +196,7 @@ export function useTtsServerAudio(ttsServerUrl = "http://localhost:5010/tts") {
       if (item?.url) URL.revokeObjectURL(item.url);
     }
 
-    bufferRef.current = "";
+    bufferRef.current = { text: "", model: "", voice: "" };
     playingRef.current = false;
     setIsPlaying(false);
     setQueueLength(0);

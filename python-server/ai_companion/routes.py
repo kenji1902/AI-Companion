@@ -167,13 +167,22 @@ async def api_run_flow(request: Request):
         def on_node_stdout(node_id, line):
             event_queue.put_nowait({"type": "stdout", "data": {"node_id": node_id, "line": line}})
 
-        def on_node_tts(node_id, token):
+        def on_node_tts(node_id, token, tts_model="", tts_voice=""):
             """
             Dedicated TTS callback — receives LLM tokens as they stream out.
             Uses a separate SSE event type 'tts' so the frontend can handle
             TTS playback independently from text stdout, avoiding threading issues.
+            Includes the model and voice from the VoiceNode config.
             """
-            event_queue.put_nowait({"type": "tts", "data": {"node_id": node_id, "token": token}})
+            event_queue.put_nowait({
+                "type": "tts",
+                "data": {
+                    "node_id": node_id,
+                    "token": token,
+                    "model": tts_model,
+                    "voice": tts_voice,
+                }
+            })
 
         def run_compiled_thread():
             """Execute the compiled script in a background thread."""
