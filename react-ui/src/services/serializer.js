@@ -33,10 +33,14 @@ const FLOW_VERSION = "1.0";
 /**
  * Serialize ReactFlow state → FlowDocument for saving.
  * Delegates to each node's executor.serializeConfig() if available.
+ *
+ * @param {object[]} nodes - ReactFlow nodes
+ * @param {object[]} edges - ReactFlow edges
+ * @param {string} [flowId] - Optional flow ID (defaults to "flow-main")
  */
-export function serializeFlow(nodes, edges) {
+export function serializeFlow(nodes, edges, flowId) {
   return {
-    id: "flow-main",
+    id: flowId || "flow-main",
     name: "Main Flow",
     version: FLOW_VERSION,
     nodes: nodes.map((n) => {
@@ -88,13 +92,14 @@ export function deserializeFlow(flow) {
   });
 
   // Build a color map from node types
-  const EDGE_COLOR_MAP = {
+    const EDGE_COLOR_MAP = {
     inputNode: getComputedStyle(document.documentElement).getPropertyValue("--accent-green").trim(),
     llmNode: getComputedStyle(document.documentElement).getPropertyValue("--accent-indigo").trim(),
     outputNode: getComputedStyle(document.documentElement).getPropertyValue("--accent-amber").trim(),
     transformNode: getComputedStyle(document.documentElement).getPropertyValue("--accent-purple").trim(),
     splitterNode: getComputedStyle(document.documentElement).getPropertyValue("--accent-pink").trim(),
     joinNode: getComputedStyle(document.documentElement).getPropertyValue("--accent-cyan").trim(),
+    voiceNode: getComputedStyle(document.documentElement).getPropertyValue("--accent-cyan").trim(),
   };
 
   const edges = (flow.edges || []).map((e) => {

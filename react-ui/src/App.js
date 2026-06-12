@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useRef, useMemo } from "react";
+import React, { useState, useCallback, useRef, useMemo, useEffect } from "react";
 import ReactFlow, {
   addEdge,
   Background,
@@ -9,6 +9,7 @@ import ReactFlow, {
   ReactFlowProvider,
 } from "reactflow";
 import { createPortal } from "react-dom";
+import { Volume2 } from "lucide-react";
 import "reactflow/dist/style.css";
 import "./styles/App.css";
 import "./styles/nodeStyles.css";
@@ -16,17 +17,31 @@ import "./styles/transformNode.css";
 import "./styles/dataVisualizer.css";
 import "./styles/terminal.css";
 import "./styles/nodeSettingsModal.css";
+import "./styles/flowsDashboard.css";
 import Sidebar from "./components/Sidebar";
 import ModalEditor from "./components/ModalEditor";
 import NodeSettingsModal from "./components/NodeSettingsModal";
 import DataVisualizer from "./components/DataVisualizer";
 import TerminalPanel from "./components/TerminalPanel";
 import TerminalToggle from "./components/TerminalToggle";
+import FlowsDashboard from "./components/FlowsDashboard";
 import { nodeTypes } from "./nodes";
+import { serializeFlow } from "./services/serializer";
 import { getEdgeStyle } from "./services/edgeStyles";
 import { useFlowPersistence } from "./hooks/useFlowPersistence";
 import { useFlowExecution } from "./hooks/useFlowExecution";
+import { useTtsServerAudio } from "./hooks/useTtsServerAudio";
+import { listFlows, saveFlow, deleteFlowById } from "./services/api";
 import { buildGraph, findAllReachableNodes, topologicalSortSet, getExecutionOrder } from "./services/graphUtils";
+
+/** Convert a flow name to a URL-safe slug */
+function nameToSlug(name) {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    || "untitled";
+}
 
 function cssVar(name) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -43,9 +58,90 @@ function Flow() {
   nodesRef.current = nodes;
   edgesRef.current = edges;
 
+  // Determine flow ID from query param ?flow=xxx, default to "flow-main"
+  function getInitialFlowId() {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      return params.get("flow") || "flow-main";
+    }
+    return "flow-main";
+  }
+
+  // --- Flows Dashboard state ---
+  const [showFlowsDashboard, setShowFlowsDashboard] = useState(false);
+  const [currentFlowId, setCurrentFlowId] = useState(getInitialFlowId());
+  const currentFlowIdRef = useRef(getInitialFlowId());
+  currentFlowIdRef.current = currentFlowId;
+
+  // Sync the URL whenever currentFlowId changes
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (currentFlowId === "flow-main") {
+        url.searchParams.delete("flow");
+      } else {
+        url.searchParams.set("flow", currentFlowId);
+      }
+      window.history.replaceState({}, "", url.toString());
+    }
+  }, [currentFlowId]);
+
   // --- Persistence (save/load/WS sync) ---
-  const { loaded, flowName, setFlowName, saveStatus, saveImmediately, triggerSave } =
-    useFlowPersistence({ nodesRef, edgesRef }, setNodes, setEdges);
+  const { loaded, flowName, setFlowName, saveStatus, saveImmediately, triggerSave, showDashboardOnLoad } =
+    useFlowPersistence({ nodesRef, edgesRef }, setNodes, setEdges, { flowIdRef: currentFlowIdRef });
+
+  // Show the dashboard on load if the ?flow=xxx didn't exist in DB
+  useEffect(() => {
+    if (loaded && showDashboardOnLoad) {
+      setShowFlowsDashboard(true);
+    }
+  }, [loaded, showDashboardOnLoad]);
+
+  // When the flow name changes, derive a new ID from it (name = identity)
+  // Check uniqueness in the DB, warn the user if it's taken.
+  const [nameError, setNameError] = useState(null);
+  const handleSetFlowName = useCallback(async (newName) => {
+    if (!newName || !newName.trim()) return;
+    const slug = nameToSlug(newName);
+    if (slug === currentFlowId) {
+      setFlowName(newName);
+      setTimeout(saveImmediately, 0);
+      setNameError(null);
+      return;
+    }
+    try {
+      const flows = await listFlows();
+      const isTaken = (flows || []).some((f) => f.id === slug);
+      if (isTaken) {
+        setNameError(`A flow named "${newName}" already exists`);
+        return;
+      }
+      setNameError(null);
+      // Migrate: save under new ID, delete old
+      setFlowName(newName);
+      const flow = serializeFlow(nodesRef.current, edgesRef.current, slug);
+      flow.name = newName;
+      await saveFlow(flow);
+      try { await deleteFlowById(currentFlowId); } catch { }
+      setCurrentFlowId(slug);
+    } catch {
+      // Fallback: just save with slugified name without migration
+      setFlowName(newName);
+      setTimeout(saveImmediately, 0);
+      setNameError(null);
+    }
+  }, [setFlowName, currentFlowId, saveImmediately]);
+
+  // Handle loading a flow from the dashboard
+  const handleLoadFlow = useCallback(
+    (newNodes, newEdges, newFlowName, newFlowId) => {
+      setNodes(newNodes);
+      setEdges(newEdges);
+      setFlowName(newFlowName || "Main Flow");
+      setCurrentFlowId(newFlowId || "flow-main");
+    },
+    [setNodes, setEdges, setFlowName]
+  );
 
   // --- Execution (play button, results, visualizer) ---
   const {
@@ -61,6 +157,9 @@ function Flow() {
   // --- Terminal ---
   const [showTerminal, setShowTerminal] = useState(false);
   const [terminalHeight, setTerminalHeight] = useState(200);
+
+  // --- TTS Audio ---
+  const { isPlaying: ttsPlaying, queueLength: ttsQueue, stop: stopTts } = useTtsServerAudio();
 
   // --- Event handlers ---
 
@@ -260,7 +359,8 @@ function Flow() {
           triggerSave();
         }}
         flowName={flowName}
-        setFlowName={setFlowName}
+        setFlowName={handleSetFlowName}
+        nameError={nameError}
         saveStatus={saveStatus}
         onSave={saveImmediately}
         onPlayAll={() => {
@@ -270,8 +370,15 @@ function Flow() {
           if (terminal) handlePlay(terminal, true);
         }}
         isExecuting={isExecuting}
+        onOpenFlowsDashboard={() => setShowFlowsDashboard(true)}
       />
       <div className={`flow-area ${isExecuting ? "flow-executing" : ""}`}>
+        {ttsPlaying && (
+          <div className="tts-indicator">
+            <Volume2 size={14} />
+            <span>TTS{ttsQueue > 0 ? ` (${ttsQueue})` : ""}</span>
+          </div>
+        )}
         <ReactFlow
           nodes={enrichedNodes}
           edges={enrichedEdges}
@@ -353,6 +460,15 @@ function Flow() {
           ),
           document.body
         )}
+
+      <FlowsDashboard
+        show={showFlowsDashboard}
+        onClose={() => setShowFlowsDashboard(false)}
+        onLoadFlow={handleLoadFlow}
+        nodesRef={nodesRef}
+        edgesRef={edgesRef}
+        currentFlowId={currentFlowId}
+      />
     </div>
   );
 }

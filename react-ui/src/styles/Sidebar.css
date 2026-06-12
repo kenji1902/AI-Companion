@@ -75,6 +75,17 @@
   border-color: var(--accent-indigo);
 }
 
+.sidebar-flow-name-input.sidebar-flow-name-error {
+  border-color: #e74c3c;
+}
+
+.sidebar-flow-name-error-msg {
+  font-size: 10px;
+  color: #e74c3c;
+  margin: -6px 0 8px 0;
+  font-weight: 600;
+}
+
 .sidebar-flow-name-input::placeholder {
   color: #555;
 }
@@ -95,6 +106,33 @@
 .sidebar-save-btn:hover {
   background: var(--accent-indigo);
   color: #ffffff;
+}
+
+/* ─── Flows Dashboard button ─── */
+.sidebar-flows-btn-row {
+  padding: 0 0 8px 0;
+}
+
+.sidebar-flows-btn {
+  width: 100%;
+  padding: 8px 14px;
+  border: 2px solid var(--accent-cyan);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--accent-cyan);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.12s ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.sidebar-flows-btn:hover {
+  background: var(--accent-cyan);
+  color: #000000;
 }
 
 /* ─── Run All button ─── */
@@ -197,6 +235,21 @@
 
 .node-icon.transform-icon {
   background: var(--accent-purple);
+  color: #ffffff;
+}
+
+.node-icon.splitter-icon {
+  background: var(--accent-pink);
+  color: #ffffff;
+}
+
+.node-icon.join-icon {
+  background: var(--accent-cyan);
+  color: #000000;
+}
+
+.node-icon.voice-icon {
+  background: var(--accent-cyan);
   color: #ffffff;
 }
 

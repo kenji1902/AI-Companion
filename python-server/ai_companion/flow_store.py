@@ -84,3 +84,13 @@ def list_flows():
         return [{"id": r["id"], "name": r["name"], "version": r["version"]} for r in rows]
     finally:
         db.close()
+
+
+def delete_flow(flow_id="flow-main"):
+    """Delete a flow from the database. No-op if not found."""
+    db = _get_db()
+    try:
+        db.execute("DELETE FROM flows WHERE id = ?", (flow_id,))
+        db.commit()
+    finally:
+        db.close()

@@ -1,6 +1,6 @@
 import React from "react";
 import "../styles/Sidebar.css";
-import { ArrowUpFromDot, Bot, ArrowLeftRight, ArrowDownToDot, GitFork, GitMerge, Volume2 } from "lucide-react";
+import { ArrowUpFromDot, Bot, ArrowLeftRight, ArrowDownToDot, GitFork, GitMerge, Volume2, FolderOpen } from "lucide-react";
 
 const ICON_MAP = {
   inputNode: ArrowUpFromDot,
@@ -37,10 +37,12 @@ const SAVE_STATUS_LABELS = {
 export default function Sidebar({
   flowName,
   setFlowName,
+  nameError,
   saveStatus,
   onSave,
   onPlayAll,
   isExecuting,
+  onOpenFlowsDashboard,
 }) {
   return (
     <aside className="sidebar">
@@ -55,10 +57,11 @@ export default function Sidebar({
       {/* Flow name */}
       <div className="sidebar-flow-name">
         <input
-          className="sidebar-flow-name-input"
+          className={`sidebar-flow-name-input${nameError ? " sidebar-flow-name-error" : ""}`}
           placeholder="Flow name"
           value={flowName}
           onChange={(e) => setFlowName(e.target.value)}
+          title={nameError || ""}
         />
         <button
           className="sidebar-save-btn"
@@ -66,6 +69,19 @@ export default function Sidebar({
           title="Save now"
         >
           Save
+        </button>
+      </div>
+      {nameError && <div className="sidebar-flow-name-error-msg">{nameError}</div>}
+
+      {/* Flows dashboard button */}
+      <div className="sidebar-flows-btn-row">
+        <button
+          className="sidebar-flows-btn"
+          onClick={onOpenFlowsDashboard}
+          title="Browse and manage saved flows"
+        >
+          <FolderOpen size={14} />
+          Flows
         </button>
       </div>
 

@@ -12,10 +12,41 @@ export async function saveFlow(flow) {
   return res.json();
 }
 
-export async function loadFlow() {
-  const res = await fetch(`${API_BASE}/api/flows/flow-main`);
+export async function loadFlow(flowId) {
+  const id = flowId || "flow-main";
+  const res = await fetch(`${API_BASE}/api/flows/${id}`);
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`Load failed: ${res.status}`);
+  return res.json();
+}
+
+/**
+ * List all saved flows (id and name only).
+ */
+export async function listFlows() {
+  const res = await fetch(`${API_BASE}/api/flows`);
+  if (!res.ok) throw new Error(`List flows failed: ${res.status}`);
+  return res.json();
+}
+
+/**
+ * Load a specific flow by its ID.
+ */
+export async function loadFlowById(flowId) {
+  const res = await fetch(`${API_BASE}/api/flows/${flowId}`);
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Load flow '${flowId}' failed: ${res.status}`);
+  return res.json();
+}
+
+/**
+ * Delete a flow by its ID.
+ */
+export async function deleteFlowById(flowId) {
+  const res = await fetch(`${API_BASE}/api/flows/${flowId}`, {
+    method: "DELETE",
+  });
+  if (!res.ok && res.status !== 404) throw new Error(`Delete flow '${flowId}' failed: ${res.status}`);
   return res.json();
 }
 
@@ -132,7 +163,7 @@ export function executeNodeStream(nodeId, nodeType, nodeLabel, inputs, config) {
  * @returns {object} - { onNodeResult, onComplete, onError, onOrder }
  */
 export function executeFlow(startNodeId, nodes, edges, options = {}) {
-    const callbacks = {
+  const callbacks = {
     onOrder: () => { },
     onNodeStart: () => { },
     onNodeResult: () => { },
@@ -172,7 +203,8 @@ export function executeFlow(startNodeId, nodes, edges, options = {}) {
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split("\n");
         buffer = lines.pop() || "";
-        console.log(lines)
+        // console.log(lines)
+
         for (const line of lines) {
           if (line.startsWith("data: ")) {
             try {
@@ -187,10 +219,11 @@ export function executeFlow(startNodeId, nodes, edges, options = {}) {
                 case "node_result":
                   callbacks.onNodeResult(msg.data);
                   break;
-                                case "stdout":
+                case "stdout":
                   callbacks.onStdout(msg.data.node_id, msg.data.line);
                   break;
                 case "tts":
+                  console.log(msg.data.token);
                   callbacks.onTts(msg.data.node_id, msg.data.token);
                   break;
                 case "complete":

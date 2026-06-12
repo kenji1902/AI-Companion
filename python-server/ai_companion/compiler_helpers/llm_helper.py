@@ -576,6 +576,8 @@ def _tts_stream_handler(tokens_iterable, voice_config, _on_tts=None):
     
     _collected = []
     _sentence_buffer = ""
+    _flush_pending = False
+    _max_buffer_chars = 500  # Safety limit: flush if buffer exceeds this
     
     if not voice_config or not voice_config.get("ttsUrl", "").strip():
         # No TTS configured — just consume tokens and return
@@ -589,8 +591,42 @@ def _tts_stream_handler(tokens_iterable, voice_config, _on_tts=None):
             _collected.append(_token)
             _sentence_buffer += _token
             
-            # Flush on sentence boundaries for natural speech
-            if _re.search(r'[.!?\n]', _token):
+            if _token == '\n':
+                # Newline always ends a sentence — flush now
+                _clean = _sentence_buffer.strip()
+                if _clean:
+                    if _on_tts:
+                        _on_tts(_clean)
+                    else:
+                        _call_tts(_clean, voice_config)
+                _sentence_buffer = ""
+                _flush_pending = False
+            elif _re.search(r'[.!?]', _token):
+                # Punctuation encountered — mark that a flush should happen
+                # when the NEXT token is a space/newline/end.
+                # This handles "!!!!" correctly: only the LAST ! before a
+                # space triggers the flush.
+                _flush_pending = True
+            elif _flush_pending and _token == ' ':
+                # Space after punctuation = end of sentence.
+                # Extract everything up to and including the last punctuation,
+                # send it to TTS, and keep any remaining text for the next sentence.
+                _match = _re.search(r'^(.+[.!?])\s', _sentence_buffer)
+                if _match:
+                    _sentence = _match.group(1).strip()
+                    if _sentence:
+                        if _on_tts:
+                            _on_tts(_sentence)
+                        else:
+                            _call_tts(_sentence, voice_config)
+                    # Keep text after the punctuation+space for next sentence
+                    _sentence_buffer = _sentence_buffer[len(_match.group(1)) + 1:]
+                _flush_pending = False
+            else:
+                _flush_pending = False
+            
+            # Safety: flush if buffer gets too long without a sentence boundary
+            if len(_sentence_buffer) > _max_buffer_chars:
                 _clean = _sentence_buffer.strip()
                 if _clean:
                     if _on_tts:
@@ -599,7 +635,7 @@ def _tts_stream_handler(tokens_iterable, voice_config, _on_tts=None):
                         _call_tts(_clean, voice_config)
                 _sentence_buffer = ""
     
-    # Flush any remaining text (end of stream without sentence boundary)
+    # End of stream — flush whatever is left
     if _sentence_buffer.strip():
         _clean = _sentence_buffer.strip()
         if _clean:

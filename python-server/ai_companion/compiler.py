@@ -967,6 +967,7 @@ class PipelineCompiler:
                                 dn_type = dn_node.get("type")
                                 dn_config = dn_node.get("config", {})
                                 dn_schemas = input_schemas.get(dnid, [])
+                                dn_voice_cfg = voice_config_map.get(dnid) if voice_config_map else None
                                 
                                 if dn_type == "splitterNode":
                                     # Splitter inside join's downstream: wrap_node_execution handles
@@ -993,6 +994,15 @@ class PipelineCompiler:
                                                 fn_schemas_map=regular_schemas,
                                                 async_output_map=async_output_map,
                                                 function_handle_map=function_handle_map,
+                                                voice_config=dn_voice_cfg,
+                                            )
+                                        )
+                                    elif dn_voice_cfg and dn_emitter:
+                                        join_exec_body.extend(
+                                            wrap_node_execution(
+                                                dnid, dn_type, dn_node,
+                                                dn_schemas, dn_config, dn_emitter,
+                                                voice_config=dn_voice_cfg,
                                             )
                                         )
                                     else:

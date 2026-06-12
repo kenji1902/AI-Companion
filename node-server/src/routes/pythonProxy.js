@@ -135,4 +135,19 @@ router.post("/flows/:id", async (req, res) => {
   }
 });
 
+/**
+ * DELETE /api/python/flows/:id — Delete a flow.
+ */
+router.delete("/flows/:id", async (req, res) => {
+  try {
+    const response = await fetch(`${PYTHON_URL}/api/flows/${req.params.id}`, {
+      method: "DELETE",
+    });
+    const data = await response.json();
+    res.json(data);
+  } catch (err) {
+    res.status(502).json({ error: `Proxy error: ${err.message}` });
+  }
+});
+
 module.exports = router;

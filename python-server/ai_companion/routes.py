@@ -11,7 +11,7 @@ from fastapi.responses import StreamingResponse
 from .terminal_handler import handle_terminal_ws
 from .node_executor import execute_node, execute_node_stream
 from .compiler import PipelineCompiler
-from .flow_store import load_flow, save_flow, list_flows
+from .flow_store import load_flow, save_flow, list_flows, delete_flow
 
 router = APIRouter()
 
@@ -40,6 +40,12 @@ async def api_save_flow(flow_id: str, request: Request):
     body["id"] = flow_id
     save_flow(body)
     return {"status": "ok"}
+
+
+@router.delete("/flows/{flow_id}")
+def api_delete_flow(flow_id: str):
+    delete_flow(flow_id)
+    return {"status": "ok", "deleted": flow_id}
 
 
 @router.post("/node/execute")
