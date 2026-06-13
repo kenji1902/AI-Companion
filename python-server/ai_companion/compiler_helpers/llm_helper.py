@@ -18,6 +18,10 @@ _OLLAMA_BASE = _os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 _DEEPSEEK_API_KEY = _os.getenv("DEEPSEEK_API_KEY", "")
 _DEEPSEEK_BASE = "https://api.deepseek.com"
 
+# Sentinel marker emitted between phase 1 (natural language) and phase 2 (structured JSON).
+# The _tts_stream_handler detects this and stops sending to TTS.
+_STRUCTURED_OUTPUT_MARKER = ("__structured_output__",)
+
 
 def _interpolate(template, variables):
     """Replace {varname} placeholders with values from variables dict."""
@@ -36,75 +40,56 @@ def _interpolate(template, variables):
         return template
 
 
-def _execute_tool_calls(content, tool_configs):
-    """Parse LLM response for tool call patterns and execute them."""
-    results = []
-    pattern = r'\[(\w+):\s*(.*?)\]'
-    for match in _re.finditer(pattern, content, _re.IGNORECASE):
-        tool_name = match.group(1).lower()
-        args = match.group(2).strip()
-        tool_cfg = tool_configs.get(tool_name, {})
-        if tool_cfg.get("enabled", True):
-            result = ""
-            if tool_name == "calculator":
-                try:
-                    result = str(eval(args, {"__builtins__": {}}, {}))
-                except Exception as e:
-                    result = f"Error: {e}"
-            elif tool_name == "web_search":
-                result = f"[Web search for '{args}' -- requires search API key]"
-            else:
-                result = f"Unknown tool: {tool_name}"
-            results.append({"name": tool_name, "args": args, "result": result})
-    return results
+def _build_messages(static_system_prompt, static_user_message, inputs):
+    """Build the messages list from config and inputs. Shared by all call paths."""
+    _system_parts = []
+    if static_system_prompt:
+        _filled_prompt = _interpolate(static_system_prompt, inputs)
+        _system_parts.append(_filled_prompt)
+    _wired_system = inputs.get("system_prompt")
+    if _wired_system:
+        _system_parts.append(str(_wired_system))
+    _messages = []
+    if _system_parts:
+        _messages.append({"role": "system", "content": "\n".join(_system_parts)})
+    _user_content = static_user_message or inputs.get("user_message")
+    if _user_content:
+        _messages.append({"role": "user", "content": str(_user_content)})
+    if not _messages:
+        _messages.append({"role": "user", "content": "Continue"})
+    return _messages
 
 
-def _call_ollama(messages, model, tool_configs):
+# ── Non-Streaming API Calls ──────────────────────────────────────────
+
+def _call_ollama(messages, model, output_format=None):
     """Call Ollama API and return (output, error)."""
     url = f"{_OLLAMA_BASE}/api/chat"
     try:
-        resp = _httpx.post(
-            url,
-            json={"model": model, "messages": messages, "stream": False},
-            timeout=120,
-        )
+        _payload = {"model": model, "messages": messages, "stream": False}
+        if output_format is not None:
+            _payload["format"] = output_format
+        resp = _httpx.post(url, json=_payload, timeout=120)
         resp.raise_for_status()
         data = resp.json()
         content = data.get("message", {}).get("content", _json.dumps(data))
-        # Check for tool calls
-        tool_results = _execute_tool_calls(content, tool_configs)
-        if tool_results:
-            messages.append({"role": "assistant", "content": content})
-            messages.append(
-                {
-                    "role": "system",
-                    "content": "Tool results:\n"
-                    + "\n".join(f"{t['name']}: {t['result']}" for t in tool_results)
-                    + "\n\nBased on these results, provide your final answer.",
-                }
-            )
-            resp2 = _httpx.post(
-                url,
-                json={"model": model, "messages": messages, "stream": False},
-                timeout=120,
-            )
-            resp2.raise_for_status()
-            data2 = resp2.json()
-            content = data2.get("message", {}).get("content", _json.dumps(data2))
         return content, None
     except Exception as e:
         return "", str(e)
 
 
-def _call_deepseek(messages, model, tool_configs):
+def _call_deepseek(messages, model, output_format=None):
     """Call DeepSeek API and return (output, error)."""
     if not _DEEPSEEK_API_KEY:
         return "", "DEEPSEEK_API_KEY not configured"
     url = f"{_DEEPSEEK_BASE}/v1/chat/completions"
     try:
+        _payload = {"model": model, "messages": messages, "stream": False}
+        if output_format is not None:
+            _payload["response_format"] = {"type": "json_object"}
         resp = _httpx.post(
             url,
-            json={"model": model, "messages": messages, "stream": False},
+            json=_payload,
             headers={
                 "Content-Type": "application/json",
                 "Authorization": f"Bearer {_DEEPSEEK_API_KEY}",
@@ -118,33 +103,6 @@ def _call_deepseek(messages, model, tool_configs):
             .get("message", {})
             .get("content", _json.dumps(data))
         )
-        tool_results = _execute_tool_calls(content, tool_configs)
-        if tool_results:
-            messages.append({"role": "assistant", "content": content})
-            messages.append(
-                {
-                    "role": "system",
-                    "content": "Tool results:\n"
-                    + "\n".join(f"{t['name']}: {t['result']}" for t in tool_results)
-                    + "\n\nBased on these results, provide your final answer.",
-                }
-            )
-            resp2 = _httpx.post(
-                url,
-                json={"model": model, "messages": messages, "stream": False},
-                headers={
-                    "Content-Type": "application/json",
-                    "Authorization": f"Bearer {_DEEPSEEK_API_KEY}",
-                },
-                timeout=120,
-            )
-            resp2.raise_for_status()
-            data2 = resp2.json()
-            content = (
-                data2.get("choices", [{}])[0]
-                .get("message", {})
-                .get("content", _json.dumps(data2))
-            )
         return content, None
     except Exception as e:
         return "", str(e)
@@ -158,32 +116,48 @@ def _run_llm(
     static_user_message,
     tool_configs,
     inputs,
+    output_format=None,
 ):
-    """Build messages and call the appropriate LLM provider. Returns (output, error)."""
-    _system_parts = []
-    if static_system_prompt:
-        _filled_prompt = _interpolate(static_system_prompt, inputs)
-        _system_parts.append(_filled_prompt)
-    _wired_system = inputs.get("system_prompt")
-    if _wired_system:
-        _system_parts.append(str(_wired_system))
-    if isinstance(tool_configs, dict):
-        for _tool_name, _tool_cfg in tool_configs.items():
-            if _tool_cfg.get("enabled", True) and _tool_cfg.get("prompt"):
-                _system_parts.append(
-                    f"\n### Tool: {_tool_name}\n{_tool_cfg['prompt']}"
-                )
-    _messages = []
-    if _system_parts:
-        _messages.append({"role": "system", "content": "\n".join(_system_parts)})
-    _user_content = static_user_message or inputs.get("user_message")
-    if _user_content:
-        _messages.append({"role": "user", "content": str(_user_content)})
-    if not _messages:
-        _messages.append({"role": "user", "content": "Continue"})
-    if model == "deepseek":
-        return _call_deepseek(_messages, deepseek_model, tool_configs)
-    return _call_ollama(_messages, ollama_model, tool_configs)
+    """
+    Build messages and call the appropriate LLM provider.
+    
+    When output_format is set:
+      - Call 1: No format constraint (natural language reasoning)
+      - Call 2: With format constraint (structured JSON output)
+      Returns (json_output, error) — the output from call 2.
+    
+    When output_format is not set:
+      - Single call, returns (natural_language_output, error)
+    """
+    _messages = _build_messages(static_system_prompt, static_user_message, inputs)
+
+    if output_format is not None:
+        # Phase 1: natural language reasoning (no format)
+        _phase1_messages = [m.copy() for m in _messages]
+        if model == "deepseek":
+            _phase1_content, _error = _call_deepseek(_phase1_messages, deepseek_model)
+        else:
+            _phase1_content, _error = _call_ollama(_phase1_messages, ollama_model)
+        if _error:
+            return ("", _error)
+
+                # Phase 2: structured JSON output (with format)
+        _schema_str = _json.dumps(output_format, indent=2) if isinstance(output_format, dict) else str(output_format)
+        _messages.append({"role": "assistant", "content": _phase1_content})
+        _messages.append({
+            "role": "system",
+            "content": f"Based on your reasoning above, provide the structured output as requested. The response must be a JSON object matching this schema:\n{_schema_str}",
+        })
+        if model == "deepseek":
+            _phase2_content, _error = _call_deepseek(_messages, deepseek_model, output_format)
+        else:
+            _phase2_content, _error = _call_ollama(_messages, ollama_model, output_format)
+        return (_extract_json(_phase2_content), _error)
+    else:
+        # Single call: no format constraint
+        if model == "deepseek":
+            return _call_deepseek(_messages, deepseek_model)
+        return _call_ollama(_messages, ollama_model)
 
 
 def _run_llm_stream(
@@ -195,59 +169,43 @@ def _run_llm_stream(
     tool_configs,
     inputs,
     _on_stdout=None,
+    output_format=None,
 ):
     """
     Call the appropriate LLM provider with streaming token output.
-    Yields tokens as they arrive from the API.
     
-    For each token, if _on_stdout callback is provided, it is called with the token.
-    After streaming completes, yields a final (output, error) tuple.
+    When output_format is set:
+      - Phase 1: No format constraint (natural language reasoning) -> stdout + TTS
+      - Phase 2: With format constraint (structured JSON) -> stdout only
+      - Yields _STRUCTURED_OUTPUT_MARKER between phases so TTS handler can stop
+      - Final (output, error) contains the JSON from phase 2
+    
+    When output_format is not set:
+      - Single call, behaves as before (returns natural language)
     
     Yields:
         str tokens as they arrive from the API
+        ("__structured_output__",) sentinel between phases (when output_format set)
     Finally yields:
         (output: str, error: str or None)
     """
-    _system_parts = []
-    if static_system_prompt:
-        _filled_prompt = _interpolate(static_system_prompt, inputs)
-        _system_parts.append(_filled_prompt)
-    _wired_system = inputs.get("system_prompt")
-    if _wired_system:
-        _system_parts.append(str(_wired_system))
-    if isinstance(tool_configs, dict):
-        for _tool_name, _tool_cfg in tool_configs.items():
-            if _tool_cfg.get("enabled", True) and _tool_cfg.get("prompt"):
-                _system_parts.append(
-                    f"\n### Tool: {_tool_name}\n{_tool_cfg['prompt']}"
-                )
-    _messages = []
-    if _system_parts:
-        _messages.append({"role": "system", "content": "\n".join(_system_parts)})
-    _user_content = static_user_message or inputs.get("user_message")
-    if _user_content:
-        _messages.append({"role": "user", "content": str(_user_content)})
-    if not _messages:
-        _messages.append({"role": "user", "content": "Continue"})
-
-    _all_content = []
+    _messages = _build_messages(static_system_prompt, static_user_message, inputs)
+    _all_content = [""]  # mutable container
     if model == "deepseek":
-        yield from _call_deepseek_stream(_messages, deepseek_model, tool_configs, _all_content, _on_stdout)
+        yield from _call_deepseek_stream(_messages, deepseek_model, output_format, _all_content, _on_stdout)
     else:
-        yield from _call_ollama_stream(_messages, ollama_model, tool_configs, _all_content, _on_stdout)
+        yield from _call_ollama_stream(_messages, ollama_model, output_format, _all_content, _on_stdout)
 
 
-def _call_ollama_stream(messages, model, tool_configs, content_buffer, _on_stdout=None):
-    """Call Ollama API with streaming. Yields tokens and stores them in content_buffer."""
-    _error = None
+def _stream_ollama(messages, model, output_format, content_buffer, _on_stdout=None):
+    """Stream from Ollama. Yields tokens. Sets content_buffer[0] on completion."""
     _full_content = ""
     try:
+        _payload = {"model": model, "messages": messages, "stream": True}
+        if output_format is not None:
+            _payload["format"] = output_format
         with _httpx.Client(timeout=120) as _client:
-            with _client.stream(
-                "POST",
-                f"{_OLLAMA_BASE}/api/chat",
-                json={"model": model, "messages": messages, "stream": True},
-            ) as _resp:
+            with _client.stream("POST", f"{_OLLAMA_BASE}/api/chat", json=_payload) as _resp:
                 _resp.raise_for_status()
                 for _line in _resp.iter_lines():
                     if not _line:
@@ -265,72 +223,71 @@ def _call_ollama_stream(messages, model, tool_configs, content_buffer, _on_stdou
                     if _data.get("done", False):
                         break
     except Exception as _e:
-        _error = str(_e)
+        pass
+    content_buffer[0] = _full_content
+
+
+def _call_ollama_stream(messages, model, output_format, content_buffer, _on_stdout=None):
+    """
+    Call Ollama API with streaming. Two-phase when output_format is set.
     
-    content_buffer.append(_full_content)
+    Phase 1 (no format): Natural language reasoning -> stdout + TTS
+    Phase 2 (with format): Structured JSON -> stdout only
     
-    # Check for tool calls and do second pass if needed
-    _tool_results = _execute_tool_calls(_full_content, tool_configs)
-    if _tool_results:
-        _tool_msg = f"\n\n[Tool calls detected: {[t['name'] for t in _tool_results]}]\nExecuting tools and generating final answer...\n\n"
-        if _on_stdout:
-            _on_stdout(_tool_msg)
-        yield _tool_msg
-        messages.append({"role": "assistant", "content": _full_content})
+    Yields tokens from both phases, with _STRUCTURED_OUTPUT_MARKER between them.
+    Finally yields (final_output, error) tuple.
+    """
+    # Phase 1: natural language reasoning (no format)
+    if output_format is not None:
+        _phase1_buffer = [""]
+        yield from _stream_ollama(messages, model, None, _phase1_buffer, _on_stdout)
+        _phase1_content = _phase1_buffer[0]
+        # Yield a sentinel BEFORE phase 2 tokens so TTS handler stops
+        yield _STRUCTURED_OUTPUT_MARKER
+
+        # Phase 2: structured JSON (with format)
+        _phase2_buffer = [""]
+        messages=[]
+        _schema_str = _json.dumps(output_format, indent=2) if isinstance(output_format, dict) else str(output_format)
+        messages.append({"role": "assistant", "content": _phase1_content})
+        
+        
         messages.append({
             "role": "system",
-            "content": "Tool results:\n"
-            + "\n".join(f"{t['name']}: {t['result']}" for t in _tool_results)
-            + "\n\nBased on these results, provide your final answer.",
+            "content": f"Based on your reasoning above, provide the structured output as requested.\nEXAMPLE JSON OUTPUT:\n{_schema_str}.",
         })
-        try:
-            with _httpx.Client(timeout=120) as _client2:
-                with _client2.stream(
-                    "POST",
-                    f"{_OLLAMA_BASE}/api/chat",
-                    json={"model": model, "messages": messages, "stream": True},
-                ) as _resp2:
-                    _resp2.raise_for_status()
-                    _tool_full_content = ""
-                    for _line in _resp2.iter_lines():
-                        if not _line:
-                            continue
-                        try:
-                            _data = _json.loads(_line)
-                        except _json.JSONDecodeError:
-                            continue
-                        if "message" in _data and "content" in _data["message"]:
-                            _token = _data["message"]["content"]
-                            _tool_full_content += _token
-                            if _on_stdout:
-                                _on_stdout(_token)
-                            yield _token
-                        if _data.get("done", False):
-                            break
-            content_buffer.append(_tool_full_content)
-        except Exception as _e:
-            _error = str(_e)
-    
-    yield (_full_content, _error)
+        
+        # Now stream phase 2 with format
+        yield from _stream_ollama(messages, model, output_format, _phase2_buffer, _on_stdout)
+        # Extract only the JSON portion for the output handle
+        content_buffer[0] = _extract_json(_phase2_buffer[0])
+        print("EXTRACTED JSON: ", content_buffer[0])
+        yield (content_buffer[0], None)
+    else:
+        # No output format: single phase
+        yield from _stream_ollama(messages, model, None, content_buffer, _on_stdout)
+        yield (content_buffer[0], None)
 
 
-def _call_deepseek_stream(messages, model, tool_configs, content_buffer, _on_stdout=None):
-    """Call DeepSeek API with streaming. Yields tokens and stores them in content_buffer."""
-    _error = None
+def _stream_deepseek(messages, model, output_format, content_buffer, _on_stdout=None):
+    """Stream from DeepSeek. Yields tokens. Sets content_buffer[0] on completion."""
     _full_content = ""
     if not _DEEPSEEK_API_KEY:
         _err_msg = "[Error: DEEPSEEK_API_KEY not configured]"
         if _on_stdout:
             _on_stdout(_err_msg)
-        yield (_err_msg, "DEEPSEEK_API_KEY not configured")
+        content_buffer[0] = _err_msg
         return
-    
+
     try:
+        _payload = {"model": model, "messages": messages, "stream": True}
+        if output_format is not None:
+            _payload["response_format"] = {"type": "json_object"}
         with _httpx.Client(timeout=120) as _client:
             with _client.stream(
                 "POST",
                 f"{_DEEPSEEK_BASE}/v1/chat/completions",
-                json={"model": model, "messages": messages, "stream": True},
+                json=_payload,
                 headers={
                     "Content-Type": "application/json",
                     "Authorization": f"Bearer {_DEEPSEEK_API_KEY}",
@@ -357,61 +314,76 @@ def _call_deepseek_stream(messages, model, tool_configs, content_buffer, _on_std
                                 _on_stdout(_token)
                             yield _token
     except Exception as _e:
-        _error = str(_e)
+        pass
+    content_buffer[0] = _full_content
+
+
+def _call_deepseek_stream(messages, model, output_format, content_buffer, _on_stdout=None):
+    """
+    Call DeepSeek API with streaming. Two-phase when output_format is set.
     
-    content_buffer.append(_full_content)
+    Phase 1 (no format): Natural language reasoning -> stdout + TTS
+    Phase 2 (with format): Structured JSON -> stdout only
     
-    # Check for tool calls
-    _tool_results = _execute_tool_calls(_full_content, tool_configs)
-    if _tool_results:
-        _tool_msg = f"\n\n[Tool calls detected: {[t['name'] for t in _tool_results]}]\nExecuting tools and generating final answer...\n\n"
+    Yields tokens from both phases, with _STRUCTURED_OUTPUT_MARKER between them.
+    Finally yields (final_output, error) tuple.
+    """
+    if not _DEEPSEEK_API_KEY:
+        _err_msg = "[Error: DEEPSEEK_API_KEY not configured]"
         if _on_stdout:
-            _on_stdout(_tool_msg)
-        yield _tool_msg
-        messages.append({"role": "assistant", "content": _full_content})
+            _on_stdout(_err_msg)
+        yield _STRUCTURED_OUTPUT_MARKER
+        yield (_err_msg, "DEEPSEEK_API_KEY not configured")
+        return
+
+    _error = None
+
+    # Phase 1: natural language reasoning (no format)
+    if output_format is not None:
+        _phase1_buffer = [""]
+        yield from _stream_deepseek(messages, model, None, _phase1_buffer, _on_stdout)
+        _phase1_content = _phase1_buffer[0]
+        # Yield a sentinel BEFORE phase 2 tokens so TTS handler stops
+        yield _STRUCTURED_OUTPUT_MARKER
+        
+        # Phase 2: structured JSON (with format)
+        _phase2_buffer = [""]
+        _schema_str = _json.dumps(output_format, indent=2) if isinstance(output_format, dict) else str(output_format)
+        messages.append({"role": "assistant", "content": _phase1_content})
+        
         messages.append({
             "role": "system",
-            "content": "Tool results:\n"
-            + "\n".join(f"{t['name']}: {t['result']}" for t in _tool_results)
-            + "\n\nBased on these results, provide your final answer.",
+            "content": f"Based on your reasoning above, provide the structured output as requested. The response must be a JSON object matching this schema:\n{_schema_str}",
         })
-        try:
-            with _httpx.Client(timeout=120) as _client2:
-                with _client2.stream(
-                    "POST",
-                    f"{_DEEPSEEK_BASE}/v1/chat/completions",
-                    json={"model": model, "messages": messages, "stream": True},
-                    headers={
-                        "Content-Type": "application/json",
-                        "Authorization": f"Bearer {_DEEPSEEK_API_KEY}",
-                    },
-                ) as _resp2:
-                    _resp2.raise_for_status()
-                    _tool_full_content = ""
-                    for _line in _resp2.iter_lines():
-                        if not _line:
-                            continue
-                        if _line.startswith("data: "):
-                            _data_str = _line[6:]
-                            if _data_str.strip() == "[DONE]":
-                                break
-                            try:
-                                _data = _json.loads(_data_str)
-                            except _json.JSONDecodeError:
-                                continue
-                            _choice = _data.get("choices", [{}])[0]
-                            _delta = _choice.get("delta", {})
-                            _token = _delta.get("content", "")
-                            if _token:
-                                _tool_full_content += _token
-                                if _on_stdout:
-                                    _on_stdout(_token)
-                                yield _token
-            content_buffer.append(_tool_full_content)
-        except Exception as _e:
-            _error = str(_e)
+        
+        # Now stream phase 2 with format
+        yield from _stream_deepseek(messages, model, output_format, _phase2_buffer, _on_stdout)
+        # Extract only the JSON portion for the output handle
+        content_buffer[0] = _extract_json(_phase2_buffer[0])
+    else:
+        # No output format: single phase
+        yield from _stream_deepseek(messages, model, None, content_buffer, _on_stdout)
+
+    yield (content_buffer[0], _error)
+
+
+def _extract_json(text):
+    """
+    Extract a JSON object from text that may contain extra content.
     
-    yield (_full_content, _error)
+    Looks for the first '{' and last '}' to extract the JSON portion.
+    Falls back to returning the full text if no JSON found.
+    """
+    _start = text.find("{")
+    _end = text.rfind("}")
+    if _start != -1 and _end != -1 and _end > _start:
+        _json_str = text[_start:_end + 1]
+        try:
+            _json.loads(_json_str)
+            return _json_str
+        except _json.JSONDecodeError:
+            pass
+    return text
 
 
 def _consume_stream(_gen):
@@ -419,10 +391,13 @@ def _consume_stream(_gen):
     Consume a generator that yields tokens (strings) and ends with a (output, error) tuple.
     Tokens are dispatched via the _on_stdout callback embedded in the generator side-effect.
     Returns the final (output, error) tuple.
+    
+    Filters out _STRUCTURED_OUTPUT_MARKER sentinel tuples. Only the final
+    (output, error) tuple is returned.
     """
     _final = ("", None)
     for _item in _gen:
-        if isinstance(_item, tuple):
+        if isinstance(_item, tuple) and _item is not _STRUCTURED_OUTPUT_MARKER:
             _final = _item
     return _final
 
@@ -436,6 +411,7 @@ def _async_run_llm_stream(
     tool_configs,
     inputs,
     _on_stdout=None,
+    output_format=None,
 ):
     """
     Execute _run_llm_stream in a thread pool Future for async operation.
@@ -453,6 +429,7 @@ def _async_run_llm_stream(
             tool_configs,
             inputs,
             _on_stdout,
+            output_format,
         ),
     )
     return _future
@@ -466,6 +443,7 @@ def _async_run_llm(
     static_user_message,
     tool_configs,
     inputs,
+    output_format=None,
 ):
     """
     Execute _run_llm in a thread pool Future for async operation.
@@ -481,6 +459,7 @@ def _async_run_llm(
         static_user_message,
         tool_configs,
         inputs,
+        output_format,
     )
     return _future
 
@@ -555,44 +534,81 @@ def _tts_stream_handler(tokens_iterable, voice_config, _on_tts=None):
     """
     Consume an iterable/iterator of tokens, calling TTS for each complete sentence.
     
+    Processes tokens into sentences in REAL-TIME using stream2sentence,
+    so TTS audio begins playing as soon as a complete sentence is formed,
+    without waiting for the entire LLM response to finish.
+    
+    Detects the _STRUCTURED_OUTPUT_MARKER sentinel tuple. Before the sentinel,
+    sentences are sent to TTS as normal. After the sentinel, tokens are collected
+    but NOT sent to TTS (they are structured JSON, not speech).
+    
     Uses the `stream2sentence` library to reliably batch streaming tokens into
     sentence-level chunks. Each complete sentence is sent to TTS via either:
       1. The _on_tts callback (preferred) — delegates TTS to frontend/separate thread
       2. Direct HTTP POST to the TTS endpoint (fallback when no callback available)
     
     Args:
-        tokens_iterable: An iterable that yields token strings
+        tokens_iterable: An iterable that yields token strings or sentinel tuples
         voice_config: TTS config dict (or None/empty to skip TTS entirely)
         _on_tts: Optional callback function (node_id, token) for frontend-side TTS
     
     Returns:
-        list of all collected tokens (for downstream use)
+        tuple of (collected_tokens: list, final_output: str, final_error: str or None)
     """
     from stream2sentence import generate_sentences as _generate_sentences
 
     _collected = []
+    _final_output = ""
+    _final_error = None
+    _seen_sentinel = False
 
     if not voice_config or not voice_config.get("ttsUrl", "").strip():
-        # No TTS configured — just consume tokens and return
-        for _token in tokens_iterable:
-            if isinstance(_token, str):
-                _collected.append(_token)
-        return _collected
+        # No TTS configured — just consume tokens, filter out sentinels
+        for _item in tokens_iterable:
+            if isinstance(_item, str):
+                _collected.append(_item)
+            elif _item is _STRUCTURED_OUTPUT_MARKER:
+                _seen_sentinel = True
+            elif isinstance(_item, tuple) and _item is not _STRUCTURED_OUTPUT_MARKER:
+                _final_output, _final_error = _item
+        return (_collected, _final_output, _final_error)
 
-    # stream2sentence expects an iterable of tokens (strings)
-    # It buffers them internally and yields complete sentences.
-    _token_stream = (t for t in tokens_iterable if isinstance(t, str))
+    # TTS is configured — process tokens into sentences in real-time.
+    _final = [None, None]  # [output, error] captured from final tuple
 
+    def _sentence_batcher():
+        """Yield tokens one at a time, stopping at sentinel."""
+        nonlocal _seen_sentinel
+        for _item in tokens_iterable:
+            if isinstance(_item, str):
+                yield _item
+                _collected.append(_item)
+            elif _item is _STRUCTURED_OUTPUT_MARKER:
+                _seen_sentinel = True
+                return  # stop feeding tokens to TTS after sentinel
+            elif isinstance(_item, tuple) and _item is not _STRUCTURED_OUTPUT_MARKER:
+                _final[0], _final[1] = _item
+                return  # final (output, error) tuple — stop
+
+    # Feed tokens through stream2sentence in real-time.
     for _sentence in _generate_sentences(
-        _token_stream,
-        minimum_sentence_length=5,  # Don't flush too early
+        _sentence_batcher(),
+        minimum_sentence_length=5,
     ):
         _clean = _sentence.strip()
         if _clean:
-            _collected.append(_clean)
             if _on_tts:
                 _on_tts(_clean)
             else:
                 _call_tts(_clean, voice_config)
 
-    return _collected
+    # If we saw the sentinel, consume remaining tokens (phase 2)
+    # and look for the final (output, error) tuple.
+    if _seen_sentinel and _final[0] is None:
+        for _item in tokens_iterable:
+            if isinstance(_item, str):
+                _collected.append(_item)
+            elif isinstance(_item, tuple) and _item is not _STRUCTURED_OUTPUT_MARKER:
+                _final[0], _final[1] = _item
+
+    return (_collected, _final[0] or "", _final[1])

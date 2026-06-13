@@ -1,6 +1,6 @@
 """
 FastAPI routes for AI Companion.
-Handles flow CRUD, node execution, flow execution (orchestration),
+Handles flow CRUD, flow compilation/execution,
 terminal WebSocket, and streaming results via SSE.
 """
 import json
@@ -9,7 +9,6 @@ import threading
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Request
 from fastapi.responses import StreamingResponse
 from .terminal_handler import handle_terminal_ws
-from .node_executor import execute_node, execute_node_stream
 from .compiler import PipelineCompiler
 from .flow_store import load_flow, save_flow, list_flows, delete_flow
 
@@ -46,33 +45,6 @@ async def api_save_flow(flow_id: str, request: Request):
 def api_delete_flow(flow_id: str):
     delete_flow(flow_id)
     return {"status": "ok", "deleted": flow_id}
-
-
-@router.post("/node/execute")
-async def api_execute_node(request: Request):
-    body = await request.json()
-    result = execute_node(body)
-    return result
-
-
-@router.post("/node/execute-stream")
-async def api_execute_node_stream(request: Request):
-    body = await request.json()
-    async def event_stream():
-        for event in execute_node_stream(body):
-            yield f"data: {json.dumps(event, default=str)}\n\n"
-            if event.get("type") == "result":
-                break
-
-    return StreamingResponse(
-        event_stream(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-            "Connection": "keep-alive",
-        },
-    )
 
 
 @router.post("/flow/compile")
@@ -128,9 +100,8 @@ async def api_run_flow(request: Request):
         return {"error": "nodes is required"}, 400
 
     async def event_stream():
-        # First, send the execution order (same format as before)
-        from .graph_utils import get_execution_order
-        from .graph_resolver import build_node_map, wire_edges
+        # First, send the execution order
+        from .graph_utils import get_execution_order, build_node_map, wire_edges
         node_map = build_node_map(nodes)
         wire_edges(node_map, edges)
         order = get_execution_order(start_node_id, node_map)
@@ -168,12 +139,6 @@ async def api_run_flow(request: Request):
             event_queue.put_nowait({"type": "stdout", "data": {"node_id": node_id, "line": line}})
 
         def on_node_tts(node_id, token, tts_model="", tts_voice=""):
-            """
-            Dedicated TTS callback — receives LLM tokens as they stream out.
-            Uses a separate SSE event type 'tts' so the frontend can handle
-            TTS playback independently from text stdout, avoiding threading issues.
-            Includes the model and voice from the VoiceNode config.
-            """
             event_queue.put_nowait({
                 "type": "tts",
                 "data": {
