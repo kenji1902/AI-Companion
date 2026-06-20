@@ -3,6 +3,49 @@ import io as _io
 import concurrent.futures as _futures
 
 
+def _skip_downstream(decider_id, downstream_ids, results, skip_map):
+    """
+    Mark downstream nodes as skipped when a decider output is None.
+    
+    When a decider (TransformNode with skip_if_none) produces None for an output,
+    all downstream nodes connected to that output handle should be skipped.
+    This function stores skipped results and adds all downstream nodes to skip_map
+    so they are also skipped during execution.
+    
+    The skip_map cascades at compile time (the emitter finds all transitive
+    downstream nodes), so at runtime we only need to mark the provided IDs.
+    
+    Args:
+        decider_id: The decider node that produced None
+        downstream_ids: List of downstream node IDs to mark as skipped
+        results: The shared results dict
+        skip_map: The shared skip_map dict to propagate skip downstream
+    """
+    if not downstream_ids:
+        return
+    
+    for node_id in downstream_ids:
+        if node_id in results and results[node_id].get("_skipped"):
+            continue
+        
+        # Mark node as skipped
+        results[node_id] = {
+            "node_id": node_id,
+            "node_type": "unknown",
+            "node_label": node_id,
+            "outputs": {},
+            "execution_log": {},
+            "error": None,
+            "_skipped": True,
+            "_hide": True,
+        }
+        
+        # Propagate to skip_map so downstream nodes are also skipped
+        # (This handles cases where the node hasn't been visited yet)
+        if skip_map is not None:
+            skip_map[node_id] = True
+
+
 def _transform_exec(code, inputs, output_defs, _on_stdout=None):
     """
     Execute user code with inputs, capture stdout.

@@ -11,7 +11,10 @@ from ..emitter_utils import make_result_dict, store_result, on_node_result_call
 class InputEmitter(BaseEmitter):
     node_type = "inputNode"
 
-    def emit(self, node_id: str, node: dict, inputs_schema: list, config: dict) -> list:
+    def emit(self, node_id: str, node: dict, inputs_schema: list, config: dict,
+             function_handles=None, node_map=None, fn_schemas_map=None,
+             async_output_map=None, function_handle_map=None,
+             regular_schemas_map=None, voice_config=None) -> list:
         description = config.get("description", "")
         value = description or f"[{self.node_type}]"
         node_label = node.get("data", {}).get("label", "Input")

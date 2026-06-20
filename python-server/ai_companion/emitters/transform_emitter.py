@@ -196,4 +196,111 @@ class TransformEmitter(BaseEmitter):
             stmts.append(store_result(node_id, result_dict))
             stmts.append(on_node_result_call(node_id))
 
+            # Step 6: skip_if_none — check each output and skip downstream if None
+            # Only in sync mode since async hasn't resolved yet
+            decider_stmts = self._emit_skip_if_none_checks(
+                node_id, output_defs, node_map
+            )
+            stmts.extend(decider_stmts)
+
+        return stmts
+
+    def _emit_skip_if_none_checks(self, node_id, output_defs, node_map):
+        """
+        Emit AST statements that check each output with skip_if_none=true.
+        
+        For each output where skip_if_none is true and the value in _outputs is None,
+        mark all downstream nodes connected to that output handle as skipped
+        in the skip_map.
+        
+        Only emitted in sync mode.
+        """
+        stmts = []
+        
+        if not output_defs or not node_map:
+            return stmts
+        
+        entry = node_map.get(node_id)
+        if not entry:
+            return stmts
+        
+        # Find which outputs have skip_if_none enabled
+        skip_if_none_outputs = {}
+        for out_name, out_def in output_defs.items():
+            if out_def.get("skip_if_none", False):
+                skip_if_none_outputs[out_name] = []
+        
+        if not skip_if_none_outputs:
+            return stmts
+        
+        # Map output names to their downstream node IDs via edge source handles
+        # Also cascade: find all downstream nodes of those immediate nodes too
+        from ..graph_utils import find_downstream_nodes
+        
+        out_handle_prefix = "out-"
+        for edge in entry["downstream_edges"]:
+            source_handle = edge.get("sourceHandle", "")
+            target = edge.get("target", "")
+            if not source_handle.startswith(out_handle_prefix):
+                continue
+            out_name = source_handle[len(out_handle_prefix):]
+            if out_name in skip_if_none_outputs:
+                skip_if_none_outputs[out_name].append(target)
+        
+        # Cascade: for each immediate downstream node, also find ALL nodes
+        # downstream of it and add them to the skip list
+        for out_name in list(skip_if_none_outputs.keys()):
+            immediate = skip_if_none_outputs[out_name][:]
+            all_to_skip = set(immediate)
+            for did in immediate:
+                downstream_set = find_downstream_nodes(did, node_map)
+                all_to_skip.update(downstream_set)
+            skip_if_none_outputs[out_name] = list(all_to_skip)
+        
+        # Emit checks: if _outputs.get("out-<name>") is None:
+        #   _skip_downstream(node_id, [downstream_ids], results, skip_map)
+        for out_name, downstream_ids in skip_if_none_outputs.items():
+            if not downstream_ids:
+                continue
+            
+            check_cond = ast.Compare(
+                left=ast.Call(
+                    func=ast.Attribute(
+                        value=ast.Name(id="_outputs", ctx=ast.Load()),
+                        attr="get",
+                        ctx=ast.Load(),
+                    ),
+                    args=[ast.Constant(f"out-{out_name}")],
+                    keywords=[],
+                ),
+                ops=[ast.Is()],
+                comparators=[ast.Constant(None)],
+            )
+            
+            skip_body = [
+                ast.Expr(
+                    value=ast.Call(
+                        func=ast.Name(id="_skip_downstream", ctx=ast.Load()),
+                        args=[
+                            ast.Constant(node_id),
+                            ast.List(
+                                elts=[ast.Constant(did) for did in downstream_ids],
+                                ctx=ast.Load(),
+                            ),
+                            ast.Name(id="results", ctx=ast.Load()),
+                            ast.Name(id="skip_map", ctx=ast.Load()),
+                        ],
+                        keywords=[],
+                    ),
+                )
+            ]
+            
+            stmts.append(
+                ast.If(
+                    test=check_cond,
+                    body=skip_body,
+                    orelse=[],
+                )
+            )
+        
         return stmts

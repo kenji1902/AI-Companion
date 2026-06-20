@@ -29,7 +29,7 @@ export const executor = {
 
     const outputMap = {};
     for (const o of outputs) {
-      outputMap[o.name] = { type: "any" };
+      outputMap[o.name] = { type: "any", skip_if_none: o.skip_if_none === true };
     }
 
     return {
@@ -50,7 +50,7 @@ export const executor = {
         }, {}),
       },
       outputs: (data.outputs || []).reduce((acc, v) => {
-        acc[v.name] = { type: "any" };
+        acc[v.name] = { type: "any", skip_if_none: v.skip_if_none === true };
         return acc;
       }, {}),
       code: data.code || "",
@@ -68,7 +68,10 @@ export const executor = {
         name,
         value: def?.default || "",
       })),
-      outputs: Object.keys(outputs).map((name) => ({ name })),
+      outputs: Object.keys(outputs).map((name) => ({
+        name,
+        skip_if_none: outputs[name]?.skip_if_none === true,
+      })),
       code: config.code || "",
       asyncMode: config.asyncMode || false,
       functionInputs: config.functionInputs || [],

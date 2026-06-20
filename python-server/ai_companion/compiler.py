@@ -576,8 +576,11 @@ class PipelineCompiler:
                         voice_config=voice_cfg,
                     )
                 else:
+                    # Always pass node_map so emitters can access graph info
+                    # (needed by TransformEmitter for skip_if_none/decider checks)
                     exec_stmts = wrap_node_execution(
-                        nid, ntype, node, schemas, config, emitter
+                        nid, ntype, node, schemas, config, emitter,
+                        node_map=node_map,
                     )
                 # Combine: if skip_map.get(id): skip else: exec...
                 node_stmts = [

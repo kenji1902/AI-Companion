@@ -16,7 +16,10 @@ from ..emitter_utils import (
 class JoinEmitter(BaseEmitter):
     node_type = "joinNode"
 
-    def emit(self, node_id: str, node: dict, inputs_schema: list, config: dict) -> list:
+    def emit(self, node_id: str, node: dict, inputs_schema: list, config: dict,
+             function_handles=None, node_map=None, fn_schemas_map=None,
+             async_output_map=None, function_handle_map=None,
+             regular_schemas_map=None, voice_config=None) -> list:
         user_code = config.get("code", "")
         var_defs = config.get("inputs", {})
         output_defs = config.get("outputs", {})
