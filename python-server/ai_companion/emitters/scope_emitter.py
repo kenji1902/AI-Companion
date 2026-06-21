@@ -70,25 +70,33 @@ class ScopeEmitter(BaseEmitter):
 
         # Step 3: Build the combined code string (replace {{Node_Blocks}})
         if SCOPE_BLOCK_PLACEHOLDER in user_code:
-            # Find the LAST occurrence's indentation (avoid replacing the one in comments)
-            indent = ""
-            for line in reversed(user_code.split("\n")):
-                if SCOPE_BLOCK_PLACEHOLDER in line:
-                    indent = line[:len(line) - len(line.lstrip())]
+            # Find the LAST non-comment occurrence of {{Node_Blocks}}
+            # (skip occurrences that are in comments)
+            lines = user_code.split("\n")
+            target_line_idx = -1
+            for i in range(len(lines) - 1, -1, -1):
+                stripped = lines[i].strip()
+                if SCOPE_BLOCK_PLACEHOLDER in stripped and not stripped.startswith("#"):
+                    target_line_idx = i
                     break
-            if indent and inner_code_str:
-                # Indent every line of inner_code_str (except empty lines)
-                indented_inner = "\n".join(
-                    (indent + line) if line.strip() else line
-                    for line in inner_code_str.split("\n")
-                )
+
+            if target_line_idx >= 0:
+                # Found a non-comment occurrence — replace it with inner code
+                target_line = lines[target_line_idx]
+                indent = target_line[:len(target_line) - len(target_line.lstrip())]
+                if indent and inner_code_str:
+                    indented_inner = "\n".join(
+                        (indent + line) if line.strip() else line
+                        for line in inner_code_str.split("\n")
+                    )
+                else:
+                    indented_inner = inner_code_str
+                # Replace only the LAST non-comment occurrence
+                before, after = user_code.rsplit(SCOPE_BLOCK_PLACEHOLDER, 1)
+                full_code = before + indented_inner + after
             else:
-                indented_inner = inner_code_str
-            # Only replace the LAST occurrence (comment may also contain {{Node_Blocks}})
-            before, after = user_code.rsplit(SCOPE_BLOCK_PLACEHOLDER, 1)
-            full_code = before + indented_inner + after
-        else:
-            full_code = user_code
+                # Only found in comments — don't replace, use code as-is
+                full_code = user_code
 
         # Step 4: Extract output variable names from output_defs
         output_names = list(output_defs.keys()) if output_defs else []

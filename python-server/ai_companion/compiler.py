@@ -968,7 +968,8 @@ class PipelineCompiler:
             fn_handles = function_handle_map.get(nid, [])
             voice_cfg = voice_config_map.get(nid)
 
-            # Use the same wrapping logic as the main compile loop
+            # Use the same wrapping logic as the main compile loop,
+            # but skip the cache check so inner nodes re-execute each loop iteration
             if fn_handles:
                 exec_stmts = wrap_node_execution(
                     nid, ntype, node, regular_schemas.get(nid, []),
@@ -979,16 +980,19 @@ class PipelineCompiler:
                     async_output_map=async_output_map,
                     function_handle_map=function_handle_map,
                     voice_config=voice_cfg,
+                    skip_cache=True,
                 )
             elif voice_cfg:
                 exec_stmts = wrap_node_execution(
                     nid, ntype, node, schemas, config, emitter,
                     voice_config=voice_cfg,
+                    skip_cache=True,
                 )
             else:
                 exec_stmts = wrap_node_execution(
                     nid, ntype, node, schemas, config, emitter,
                     node_map=node_map,
+                    skip_cache=True,
                 )
 
             # Convert AST statements to string

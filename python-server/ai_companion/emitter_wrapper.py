@@ -23,10 +23,11 @@ def wrap_node_execution(node_id: str, node_type: str, node: dict,
                         fn_schemas_map=None, async_output_map=None,
                         function_handle_map=None,
                         regular_schemas_map=None,
-                        voice_config=None) -> list:
+                        voice_config=None,
+                        skip_cache=False) -> list:
     """
     Build AST statements for executing a single node, including:
-      - Cache check (if already in results, skip execution)
+      - Cache check (if already in results, skip execution — omitted when skip_cache=True)
       - on_node_start callback
       - Emitter code (resolves inputs, runs node logic)
       - Store result + on_node_result callback
@@ -51,6 +52,8 @@ def wrap_node_execution(node_id: str, node_type: str, node: dict,
         function_handle_map: Optional map of node -> fn-handles (for recursive resolution)
         regular_schemas_map: Optional map of regular schemas
         voice_config: Optional dict with TTS config for voice-enabled nodes
+        skip_cache: When True, omit the cache check (for scope-inner nodes
+                     that need to re-execute on each loop iteration)
     
     Returns:
         list[ast.stmt]: Complete AST for executing this node
@@ -97,57 +100,95 @@ def wrap_node_execution(node_id: str, node_type: str, node: dict,
         orelse=[],
     )
 
-    # Cache check: if node_id already in results (from cache), skip execution
-    cache_check = ast.If(
-        test=ast.Compare(
-            left=ast.Constant(node_id),
-            ops=[ast.In()],
-            comparators=[ast.Name(id="results", ctx=ast.Load())],
-        ),
-        body=[ast.Pass()],
-        orelse=[],
-    )
-
-    # Emitter logic goes in the else branch of cache check
-    if emitter:
-        # Build emit kwargs, passing voice_config if available
-        emit_kwargs = {}
-        if function_handles is not None:
-            emit_kwargs['function_handles'] = function_handles
-        if node_map is not None:
-            emit_kwargs['node_map'] = node_map
-        if fn_schemas_map is not None:
-            emit_kwargs['fn_schemas_map'] = fn_schemas_map
-        if async_output_map is not None:
-            emit_kwargs['async_output_map'] = async_output_map
-        if function_handle_map is not None:
-            emit_kwargs['function_handle_map'] = function_handle_map
-        if regular_schemas_map is not None:
-            emit_kwargs['regular_schemas_map'] = regular_schemas_map
-        if voice_config is not None:
-            emit_kwargs['voice_config'] = voice_config
-
-        emitted = emitter.emit(node_id, node, input_schemas, config, **emit_kwargs)
-        cache_check.orelse = [on_start_call] + emitted
+    if skip_cache:
+        # No cache check — execute every time (for scope-inner loop re-execution)
+        exec_body = [on_start_call]
+        if emitter:
+            emit_kwargs = {}
+            if function_handles is not None:
+                emit_kwargs['function_handles'] = function_handles
+            if node_map is not None:
+                emit_kwargs['node_map'] = node_map
+            if fn_schemas_map is not None:
+                emit_kwargs['fn_schemas_map'] = fn_schemas_map
+            if async_output_map is not None:
+                emit_kwargs['async_output_map'] = async_output_map
+            if function_handle_map is not None:
+                emit_kwargs['function_handle_map'] = function_handle_map
+            if regular_schemas_map is not None:
+                emit_kwargs['regular_schemas_map'] = regular_schemas_map
+            if voice_config is not None:
+                emit_kwargs['voice_config'] = voice_config
+            exec_body.extend(emitter.emit(node_id, node, input_schemas, config, **emit_kwargs))
+        else:
+            exec_body.append(
+                ast.Assign(
+                    targets=[
+                        ast.Subscript(
+                            value=ast.Name(id="results", ctx=ast.Store()),
+                            slice=ast.Constant(node_id),
+                            ctx=ast.Store(),
+                        )
+                    ],
+                    value=ast.Dict(
+                        keys=[ast.Constant("error")],
+                        values=[ast.Constant(f"Unknown type: {node_type}")],
+                    ),
+                )
+            )
+        stmts.extend(exec_body)
     else:
-        cache_check.orelse = [
-            on_start_call,
-            ast.Assign(
-                targets=[
-                    ast.Subscript(
-                        value=ast.Name(id="results", ctx=ast.Store()),
-                        slice=ast.Constant(node_id),
-                        ctx=ast.Store(),
-                    )
-                ],
-                value=ast.Dict(
-                    keys=[ast.Constant("error")],
-                    values=[ast.Constant(f"Unknown type: {node_type}")],
-                ),
+        # Cache check: if node_id already in results (from cache), skip execution
+        cache_check = ast.If(
+            test=ast.Compare(
+                left=ast.Constant(node_id),
+                ops=[ast.In()],
+                comparators=[ast.Name(id="results", ctx=ast.Load())],
             ),
-        ]
+            body=[ast.Pass()],
+            orelse=[],
+        )
 
-    stmts.append(cache_check)
+        # Emitter logic goes in the else branch of cache check
+        if emitter:
+            # Build emit kwargs, passing voice_config if available
+            emit_kwargs = {}
+            if function_handles is not None:
+                emit_kwargs['function_handles'] = function_handles
+            if node_map is not None:
+                emit_kwargs['node_map'] = node_map
+            if fn_schemas_map is not None:
+                emit_kwargs['fn_schemas_map'] = fn_schemas_map
+            if async_output_map is not None:
+                emit_kwargs['async_output_map'] = async_output_map
+            if function_handle_map is not None:
+                emit_kwargs['function_handle_map'] = function_handle_map
+            if regular_schemas_map is not None:
+                emit_kwargs['regular_schemas_map'] = regular_schemas_map
+            if voice_config is not None:
+                emit_kwargs['voice_config'] = voice_config
+
+            emitted = emitter.emit(node_id, node, input_schemas, config, **emit_kwargs)
+            cache_check.orelse = [on_start_call] + emitted
+        else:
+            cache_check.orelse = [
+                on_start_call,
+                ast.Assign(
+                    targets=[
+                        ast.Subscript(
+                            value=ast.Name(id="results", ctx=ast.Store()),
+                            slice=ast.Constant(node_id),
+                            ctx=ast.Store(),
+                        )
+                    ],
+                    value=ast.Dict(
+                        keys=[ast.Constant("error")],
+                        values=[ast.Constant(f"Unknown type: {node_type}")],
+                    ),
+                ),
+            ]
+
+        stmts.append(cache_check)
 
     return stmts
 

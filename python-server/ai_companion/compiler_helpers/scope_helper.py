@@ -20,6 +20,10 @@ def _scope_exec(code, inputs, output_names, results, _callbacks, skip_map, cache
     The code is exec'd with inputs injected as local variables.
     Output variables are collected from the local frame after execution.
 
+    Shares scope variables with inner transform nodes by wrapping
+    _transform_exec to inject scope locals as inputs and copy back
+    any modified values.
+
     Args:
         code: The full Python code string ({{Node_Blocks}} already substituted)
         inputs: dict of input variable name -> value (from upstream connections)
@@ -55,6 +59,31 @@ def _scope_exec(code, inputs, output_names, results, _callbacks, skip_map, cache
     _exec_locals = dict(inputs)
     for name in output_names:
         _exec_locals[name] = None
+
+    # ─── Wrap _transform_exec to share scope variables with inner nodes ───
+    # Inner transform nodes run in their own isolated namespace via _transform_exec.
+    # This wrapper injects the current scope local variables as inputs so they
+    # are accessible, and copies back any modified values after execution.
+    _original_transform_exec = _exec_globals.get("_transform_exec")
+    if _original_transform_exec is not None:
+        def _scope_aware_transform_exec(code, _inputs, output_defs, _on_stdout=None):
+            # Merge current scope locals into the inputs so inner code can see them
+            merged = dict(_exec_locals)
+            merged.update(_inputs if _inputs else {})
+            # Call original _transform_exec
+            _t_outputs, _t_stdout, _t_error = _original_transform_exec(
+                code, merged, output_defs, _on_stdout
+            )
+            # Copy back any modified variables from the result
+            # When output_defs is falsy, _transform_exec returns user vars
+            # as _t_outputs.get("result") = {"var_name": value, ...}
+            _t_result_val = _t_outputs.get("result") if isinstance(_t_outputs, dict) else None
+            if isinstance(_t_result_val, dict):
+                for _k, _v in _t_result_val.items():
+                    if _k in _exec_locals:
+                        _exec_locals[_k] = _v
+            return _t_outputs, _t_stdout, _t_error
+        _exec_globals["_transform_exec"] = _scope_aware_transform_exec
 
     try:
         exec(code, _exec_globals, _exec_locals)
