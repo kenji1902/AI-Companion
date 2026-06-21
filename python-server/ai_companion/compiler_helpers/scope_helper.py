@@ -77,11 +77,24 @@ def _scope_exec(code, inputs, output_names, results, _callbacks, skip_map, cache
             # Copy back any modified variables from the result
             # When output_defs is falsy, _transform_exec returns user vars
             # as _t_outputs.get("result") = {"var_name": value, ...}
+            # When output_defs is non-empty, they're in _t_outputs.get("_all_vars")
             _t_result_val = _t_outputs.get("result") if isinstance(_t_outputs, dict) else None
             if isinstance(_t_result_val, dict):
                 for _k, _v in _t_result_val.items():
                     if _k in _exec_locals:
                         _exec_locals[_k] = _v
+            # Also check _all_vars (used when output_defs was non-empty)
+            _t_all_vars = _t_outputs.get("_all_vars", {}) if isinstance(_t_outputs, dict) else {}
+            for _k, _v in _t_all_vars.items():
+                if _k in _exec_locals:
+                    _exec_locals[_k] = _v
+            # Finally, check for any out-<name> keys that match scope locals
+            if isinstance(_t_outputs, dict):
+                for _k, _v in _t_outputs.items():
+                    if _k.startswith("out-"):
+                        _var_name = _k[4:]
+                        if _var_name in _exec_locals:
+                            _exec_locals[_var_name] = _v
             return _t_outputs, _t_stdout, _t_error
         _exec_globals["_transform_exec"] = _scope_aware_transform_exec
 
