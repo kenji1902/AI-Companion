@@ -77,14 +77,13 @@ export function useFlowPersistence(refs, setNodes, setEdges, options = {}) {
           setNodes(ln);
           setEdges(le);
           setFlowName(flow.name || "Main Flow");
-        } else {
-          // No data found — show dashboard
-          setShowDashboardOnLoad(true);
         }
+        // If flow is empty or doesn't exist, just stay on the flow editor
+        // with empty nodes/edges — no redirect to dashboard.
       })
       .catch(() => {
-        // On error (e.g. network), show dashboard
-        setShowDashboardOnLoad(true);
+        // On error (e.g. network), stay on the flow editor page
+        // with whatever state we have.
       })
       .finally(() => setLoaded(true));
   }, [setNodes, setEdges]);
