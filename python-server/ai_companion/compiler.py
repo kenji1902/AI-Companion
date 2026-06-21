@@ -940,6 +940,24 @@ class PipelineCompiler:
         # Build input schemas for inner nodes
         scoped_input_schemas = build_input_schemas(scoped_node_map)
 
+        # Build voice config map for inner nodes (voice nodes connected via voice-config)
+        scoped_voice_config_map = {}
+        for inner_nid, entry in scoped_node_map.items():
+            for edge in entry["upstream_edges"]:
+                target_handle = edge.get("targetHandle", "")
+                if target_handle == VOICE_CONFIG_HANDLE:
+                    source_id = edge["source"]
+                    source_entry = scoped_node_map.get(source_id, {})
+                    source_node = source_entry.get("node", {})
+                    source_config = source_node.get("config", {})
+                    scoped_voice_config_map[inner_nid] = {
+                        "ttsUrl": source_config.get("ttsUrl", ""),
+                        "ttsApiKey": source_config.get("ttsApiKey", ""),
+                        "ttsModel": source_config.get("ttsModel", "suno/bark"),
+                        "ttsVoice": source_config.get("ttsVoice", "default"),
+                    }
+                    break
+
         # Find the start node(s) — nodes with no upstream edges within the scope
         start_nodes = []
         for nid, entry in scoped_node_map.items():
@@ -966,7 +984,7 @@ class PipelineCompiler:
                 continue
 
             fn_handles = function_handle_map.get(nid, [])
-            voice_cfg = voice_config_map.get(nid)
+            voice_cfg = scoped_voice_config_map.get(nid) or voice_config_map.get(nid)
 
             # Use the same wrapping logic as the main compile loop,
             # but skip the cache check so inner nodes re-execute each loop iteration
