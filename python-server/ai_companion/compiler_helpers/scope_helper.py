@@ -13,12 +13,13 @@ import io as _io
 import traceback as _traceback
 
 
-def _scope_exec(code, inputs, output_names, results, _callbacks, skip_map, cache):
+def _scope_exec(code, inputs, output_names, results, _callbacks, skip_map, cache, node_id=None):
     """
     Execute scope code with {{Node_Blocks}} already replaced.
 
     The code is exec'd with inputs injected as local variables.
     Output variables are collected from the local frame after execution.
+    Stdout is captured and streamed in real-time via _callbacks['on_node_stdout'].
 
     Shares scope variables with inner transform nodes by wrapping
     _transform_exec to inject scope locals as inputs and copy back
@@ -32,13 +33,28 @@ def _scope_exec(code, inputs, output_names, results, _callbacks, skip_map, cache
         _callbacks: Callback dict (inner nodes use for on_node_start/on_node_result)
         skip_map: Skip map dict (inner nodes use for skip checks)
         cache: Cache dict (inner nodes use for caching)
+        node_id: optional node ID for routing stdout to the right node
 
     Returns:
-        (outputs: dict, error: str or None)
+        (outputs: dict, stdout_text: str, error: str or None)
         outputs maps "out-{name}" -> value for each output variable.
     """
+    _capture = _io.StringIO()
     _error = None
     _outputs = {}
+
+    # Build stdout callback from _callbacks if available
+    _scope_stdout_cb = None
+    if _callbacks and _callbacks.get("on_node_stdout") and node_id:
+        _outer_stdout = _callbacks["on_node_stdout"]
+        _scope_stdout_cb = lambda line: _outer_stdout(node_id, line)
+
+    # Create a custom print function that writes to local StringIO
+    def _capture_print(*args, sep=' ', end='\n', file=None, flush=False):
+        text = sep.join(str(a) for a in args) + end
+        _capture.write(text)
+        if _scope_stdout_cb and text:
+            _scope_stdout_cb(text)
 
     # Include caller's module globals so inner node code can access
     # module-level helpers like _transform_exec, _skip_downstream, etc.
@@ -50,6 +66,7 @@ def _scope_exec(code, inputs, output_names, results, _callbacks, skip_map, cache
         "skip_map": skip_map,
         "cache": cache,
         "_scope_inputs": inputs,
+        "print": _capture_print,
     })
 
     # Inject input variables into globals so the user's code can use them directly
@@ -70,9 +87,28 @@ def _scope_exec(code, inputs, output_names, results, _callbacks, skip_map, cache
             # Merge current scope locals into the inputs so inner code can see them
             merged = dict(_exec_locals)
             merged.update(_inputs if _inputs else {})
-            # Call original _transform_exec
+            # Wrap child's stdout callback so each live line also feeds the scope's
+            # capture and scope's own stdout stream (for real-time + aggregated log)
+            _child_on_stdout = _on_stdout
+            if _child_on_stdout and _scope_stdout_cb:
+                def _merged_on_stdout(line):
+                    _capture.write(line)
+                    _child_on_stdout(line)
+                    _scope_stdout_cb(line)
+            elif _child_on_stdout:
+                def _merged_on_stdout(line):
+                    _capture.write(line)
+                    _child_on_stdout(line)
+            elif _scope_stdout_cb:
+                def _merged_on_stdout(line):
+                    _capture.write(line)
+                    _scope_stdout_cb(line)
+            else:
+                def _merged_on_stdout(line):
+                    _capture.write(line)
+            # Call original _transform_exec with the merged stdout callback
             _t_outputs, _t_stdout, _t_error = _original_transform_exec(
-                code, merged, output_defs, _on_stdout
+                code, merged, output_defs, _merged_on_stdout
             )
             # Copy back any modified variables from the result
             # When output_defs is falsy, _transform_exec returns user vars
@@ -103,6 +139,8 @@ def _scope_exec(code, inputs, output_names, results, _callbacks, skip_map, cache
     except Exception as e:
         _error = f"{type(e).__name__}: {e}\n{_traceback.format_exc()}"
 
+    _stdout_text = _capture.getvalue()
+
     # Collect output variables from local frame
     for name in output_names:
         value = _exec_locals.get(name)
@@ -123,4 +161,4 @@ def _scope_exec(code, inputs, output_names, results, _callbacks, skip_map, cache
                             break
         _outputs[f"out-{name}"] = value
 
-    return _outputs, _error
+    return _outputs, _stdout_text, _error

@@ -102,13 +102,17 @@ class ScopeEmitter(BaseEmitter):
         output_names = list(output_defs.keys()) if output_defs else []
 
         # Step 5: Call _scope_exec with the combined code
-        # (_outputs, _error) = _scope_exec(code, _inputs, output_names, results, _callbacks, skip_map, cache)
+        # (_scope_outputs, _scope_stdout, _scope_error) = _scope_exec(
+        #     code, _inputs, output_names, results, _callbacks, skip_map, cache,
+        #     node_id=node_id
+        # )
         stmts.append(
             ast.Assign(
                 targets=[
                     ast.Tuple(
                         elts=[
                             ast.Name(id="_scope_outputs", ctx=ast.Store()),
+                            ast.Name(id="_scope_stdout", ctx=ast.Store()),
                             ast.Name(id="_scope_error", ctx=ast.Store()),
                         ],
                         ctx=ast.Store(),
@@ -128,7 +132,12 @@ class ScopeEmitter(BaseEmitter):
                         ast.Name(id="skip_map", ctx=ast.Load()),
                         ast.Name(id="cache", ctx=ast.Load()),
                     ],
-                    keywords=[],
+                    keywords=[
+                        ast.keyword(
+                            arg="node_id",
+                            value=ast.Constant(node_id),
+                        ),
+                    ],
                 ),
             )
         )
@@ -141,7 +150,7 @@ class ScopeEmitter(BaseEmitter):
                 keys=[ast.Constant("code"), ast.Constant("stdout"), ast.Constant("result")],
                 values=[
                     ast.Constant(full_code),
-                    ast.Constant(""),
+                    ast.Name(id="_scope_stdout", ctx=ast.Load()),
                     ast.Name(id="_scope_outputs", ctx=ast.Load()),
                 ],
             ),
