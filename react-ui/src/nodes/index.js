@@ -5,6 +5,7 @@ import TransformNode, { executor as transformExecutor } from "./TransformNode";
 import SplitterNode, { executor as splitterExecutor } from "./SplitterNode";
 import JoinNode, { executor as joinExecutor } from "./JoinNode";
 import VoiceNode, { executor as voiceExecutor } from "./VoiceNode";
+import ScopeNode, { executor as scopeExecutor } from "./ScopeNode";
 
 export const nodeTypes = {
   inputNode: InputNode,
@@ -14,6 +15,7 @@ export const nodeTypes = {
   splitterNode: SplitterNode,
   joinNode: JoinNode,
   voiceNode: VoiceNode,
+  scopeNode: ScopeNode,
 };
 
 /**
@@ -32,4 +34,5 @@ export const executors = {
   splitterNode: splitterExecutor,
   joinNode: joinExecutor,
   voiceNode: voiceExecutor,
+  scopeNode: scopeExecutor,
 };

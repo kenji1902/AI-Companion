@@ -524,6 +524,69 @@ class PipelineCompiler:
                 node_stmts = self._build_splitter_body(
                     nid, entry, node, input_schemas, node_map, splitter_nodes
                 )
+            elif ntype == "scopeNode":
+                # ScopeNode: collect inner nodes from config.innerFlow, emit their code
+                inner_nodes, internal_edges = self._collect_scope_inner_nodes(nid, node, config)
+                # Get scope input variable names to bridge to inner nodes
+                scope_input_names = list(config.get("inputs", {}).keys()) if isinstance(config.get("inputs"), dict) else []
+                inner_code = self._emit_scope_inner_code(
+                    nid, inner_nodes, internal_edges,
+                    node_map, input_schemas, function_handle_map,
+                    regular_schemas, async_output_map, voice_config_map,
+                    scope_input_names=scope_input_names,
+                )
+                # Inject inner code into config for the ScopeEmitter to use
+                scope_config = dict(config)
+                scope_config["_inner_code"] = inner_code
+
+                # Wrap with skip check like other nodes
+                skip_body = [
+                    ast.Assign(
+                        targets=[
+                            ast.Subscript(
+                                value=ast.Name(id="results", ctx=ast.Store()),
+                                slice=ast.Constant(nid),
+                                ctx=ast.Store(),
+                            )
+                        ],
+                        value=ast.Dict(
+                            keys=[
+                                ast.Constant("node_id"), ast.Constant("node_type"),
+                                ast.Constant("node_label"), ast.Constant("outputs"),
+                                ast.Constant("execution_log"), ast.Constant("error"),
+                                ast.Constant("_skipped"),
+                            ],
+                            values=[
+                                ast.Constant(nid), ast.Constant(ntype),
+                                ast.Constant(node_label),
+                                ast.Dict(keys=[], values=[]),
+                                ast.Dict(keys=[], values=[]),
+                                ast.Constant(None), ast.Constant(True),
+                            ],
+                        ),
+                    ),
+                ]
+
+                emitter = get_emitter(ntype)
+                exec_stmts = wrap_node_execution(
+                    nid, ntype, node, schemas, scope_config, emitter,
+                    node_map=node_map,
+                )
+                node_stmts = [
+                    ast.If(
+                        test=ast.Call(
+                            func=ast.Attribute(
+                                value=ast.Name(id="skip_map", ctx=ast.Load()),
+                                attr="get",
+                                ctx=ast.Load(),
+                            ),
+                            args=[ast.Constant(nid)],
+                            keywords=[],
+                        ),
+                        body=skip_body,
+                        orelse=exec_stmts,
+                    )
+                ]
             else:
                 # Add skip check (no return/continue - just skip the execution block)
                 skip_body = [
@@ -717,6 +780,7 @@ class PipelineCompiler:
             "transform_helper.py",
             "llm_helper.py",
             "join_helper.py",
+            "scope_helper.py",
         ]
         for filename in helper_files:
             filepath = os.path.join(_HELPERS_DIR, filename)
@@ -795,6 +859,148 @@ class PipelineCompiler:
             )
 
         return stmts
+
+    def _collect_scope_inner_nodes(self, scope_id, node, scope_config):
+        """Collect inner nodes of a ScopeNode from the scope flow document.
+
+        The scope's inner flow is stored as a separate flow document whose ID
+        is saved in config.scopeFlowId (e.g. "scope-flow-main-scopeNode-xxx").
+        The user edits this flow document in a separate browser tab via ?flow=... query param.
+
+        Returns a list of inner node dicts and scope-internal edges.
+        """
+        scope_flow_id = scope_config.get("scopeFlowId", "")
+        if not scope_flow_id:
+            return [], []
+
+        # Load the scope flow document from the database
+        from .flow_store import load_flow
+        scope_flow = load_flow(scope_flow_id)
+        if not scope_flow:
+            return [], []
+
+        inner_nodes = scope_flow.get("nodes", []) if isinstance(scope_flow, dict) else []
+        inner_edges = scope_flow.get("edges", []) if isinstance(scope_flow, dict) else []
+
+        # Filter edges to only scope-internal edges
+        inner_node_ids = {n["id"] for n in inner_nodes}
+        internal_edges = [
+            e for e in inner_edges
+            if e.get("source") in inner_node_ids and e.get("target") in inner_node_ids
+        ]
+
+        return inner_nodes, internal_edges
+
+    def _emit_scope_inner_code(self, scope_id, inner_nodes, internal_edges,
+                                node_map, input_schemas, function_handle_map,
+                                regular_schemas, async_output_map,
+                                voice_config_map, scope_input_names=None):
+        """Emit the inner nodes of a scope as a string of Python code.
+
+        Each inner node is emitted using its own emitter, with its inputs
+        resolved from other inner nodes' results. The emitted code is
+        unparsed to a string and concatenated.
+
+        Before inner nodes, injects a setup block that bridges scope input
+        variables into the results dict so inner nodes can access them.
+
+        Args:
+            scope_input_names: list of scope input variable names to bridge
+
+        Returns a string of Python code that gets substituted into {{Node_Blocks}}.
+        """
+        if not inner_nodes:
+            return ""
+
+        # Build setup block: inject scope inputs into results dict so inner nodes
+        # can reference them as if they came from upstream nodes.
+        # The pattern: results["__scope_in__<name>"] = {"outputs": {"output": <value>}}
+        # Inner nodes can then wire their input handles to __scope_in__<name>.
+        setup_lines = []
+        if scope_input_names:
+            setup_lines.append("# Auto: scope inputs available to inner nodes")
+            for inp_name in scope_input_names:
+                safe_name = inp_name.replace("-", "_").replace(" ", "_")
+                setup_lines.append(
+                    f'results["__scope_in__{safe_name}"] = {{"outputs": {{"output": _scope_inputs.get("{inp_name}")}}}}'
+                )
+            setup_lines.append("")
+
+        # Build scoped node_map from inner nodes + internal edges
+        scoped_node_map = build_node_map(inner_nodes)
+        # Wire internal edges
+        for edge in internal_edges:
+            src = edge["source"]
+            tgt = edge["target"]
+            if src in scoped_node_map:
+                scoped_node_map[src]["downstream_edges"].append(edge)
+            if tgt in scoped_node_map:
+                scoped_node_map[tgt]["upstream_edges"].append(edge)
+
+        # Build input schemas for inner nodes
+        scoped_input_schemas = build_input_schemas(scoped_node_map)
+
+        # Find the start node(s) — nodes with no upstream edges within the scope
+        start_nodes = []
+        for nid, entry in scoped_node_map.items():
+            if not entry["upstream_edges"]:
+                start_nodes.append(nid)
+
+        # Topological sort of inner nodes
+        all_inner_ids = list(scoped_node_map.keys())
+        inner_order = topological_sort_of_set(all_inner_ids, scoped_node_map)
+
+        # Emit each inner node and collect the code as strings
+        emitted_lines = []
+        for nid in inner_order:
+            entry = scoped_node_map.get(nid)
+            if not entry:
+                continue
+            node = entry["node"]
+            ntype = node.get("type")
+            config = node.get("config", {})
+            schemas = scoped_input_schemas.get(nid, [])
+
+            emitter = get_emitter(ntype)
+            if not emitter:
+                continue
+
+            fn_handles = function_handle_map.get(nid, [])
+            voice_cfg = voice_config_map.get(nid)
+
+            # Use the same wrapping logic as the main compile loop
+            if fn_handles:
+                exec_stmts = wrap_node_execution(
+                    nid, ntype, node, regular_schemas.get(nid, []),
+                    config, emitter,
+                    function_handles=fn_handles,
+                    node_map=node_map,
+                    fn_schemas_map=regular_schemas,
+                    async_output_map=async_output_map,
+                    function_handle_map=function_handle_map,
+                    voice_config=voice_cfg,
+                )
+            elif voice_cfg:
+                exec_stmts = wrap_node_execution(
+                    nid, ntype, node, schemas, config, emitter,
+                    voice_config=voice_cfg,
+                )
+            else:
+                exec_stmts = wrap_node_execution(
+                    nid, ntype, node, schemas, config, emitter,
+                    node_map=node_map,
+                )
+
+            # Convert AST statements to string
+            for stmt in exec_stmts:
+                ast.fix_missing_locations(stmt)
+                code_str = ast.unparse(stmt)
+                if code_str:
+                    emitted_lines.append(code_str)
+
+        # Prepend setup lines (scope input bridge) before inner node code
+        full_lines = setup_lines + emitted_lines
+        return "\n".join(full_lines)
 
     def _build_splitter_body(self, nid, entry, node, input_schemas, node_map, splitter_nodes,
                             thread_tracker_name="_all_branch_threads"):

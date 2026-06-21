@@ -9,6 +9,7 @@ from .llm_emitter import LlmEmitter
 from .output_emitter import OutputEmitter
 from .splitter_emitter import SplitterEmitter
 from .join_emitter import JoinEmitter
+from .scope_emitter import ScopeEmitter
 
 # Registry: node_type -> emitter instance
 _emitters = {}
@@ -35,3 +36,4 @@ register("llmNode", LlmEmitter())
 register("outputNode", OutputEmitter())
 register("splitterNode", SplitterEmitter())
 register("joinNode", JoinEmitter())
+register("scopeNode", ScopeEmitter())

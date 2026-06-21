@@ -99,7 +99,15 @@ def _transform_exec(code, inputs, output_defs, _on_stdout=None):
             _val = _exec_snapshot.get(_out_name, _exec_snapshot.get("result", None))
             _outputs[f"out-{_out_name}"] = _val
     else:
-        _outputs["result"] = _exec_snapshot.get("result", None)
+        # No output defs: look for 'result', then fallback to all user-defined locals
+        _val = _exec_snapshot.get("result")
+        if _val is None:
+            # Return all non-underscore, non-builtin local variables
+            _user_vars = {k: v for k, v in _exec_snapshot.items()
+                          if not k.startswith("_") and k not in ("__builtins__", "__name__", "print", "inputs")}
+            _outputs["result"] = _user_vars if _user_vars else None
+        else:
+            _outputs["result"] = _val
     return _outputs, _stdout_text, _error
 
 

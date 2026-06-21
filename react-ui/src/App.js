@@ -17,31 +17,22 @@ import "./styles/transformNode.css";
 import "./styles/dataVisualizer.css";
 import "./styles/terminal.css";
 import "./styles/nodeSettingsModal.css";
-import "./styles/flowsDashboard.css";
+import "./styles/flowDashboardPage.css";
 import Sidebar from "./components/Sidebar";
 import ModalEditor from "./components/ModalEditor";
 import NodeSettingsModal from "./components/NodeSettingsModal";
+
 import DataVisualizer from "./components/DataVisualizer";
 import TerminalPanel from "./components/TerminalPanel";
 import TerminalToggle from "./components/TerminalToggle";
-import FlowsDashboard from "./components/FlowsDashboard";
+import FlowDashboardPage from "./components/FlowDashboardPage";
 import { nodeTypes } from "./nodes";
 import { serializeFlow } from "./services/serializer";
 import { getEdgeStyle } from "./services/edgeStyles";
 import { useFlowPersistence } from "./hooks/useFlowPersistence";
 import { useFlowExecution } from "./hooks/useFlowExecution";
 import { useTtsServerAudio } from "./hooks/useTtsServerAudio";
-import { listFlows, saveFlow, deleteFlowById } from "./services/api";
 import { buildGraph, findAllReachableNodes, topologicalSortSet, getExecutionOrder } from "./services/graphUtils";
-
-/** Convert a flow name to a URL-safe slug */
-function nameToSlug(name) {
-  return name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    || "untitled";
-}
 
 function cssVar(name) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -67,13 +58,22 @@ function Flow() {
     return "flow-main";
   }
 
+  // Determine if we should show the full-page dashboard (?view=dashboard)
+  function getInitialView() {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      return params.get("view") === "dashboard";
+    }
+    return false;
+  }
+
   // --- Flows Dashboard state ---
-  const [showFlowsDashboard, setShowFlowsDashboard] = useState(false);
+  const [viewDashboard, setViewDashboard] = useState(getInitialView());
   const [currentFlowId, setCurrentFlowId] = useState(getInitialFlowId());
   const currentFlowIdRef = useRef(getInitialFlowId());
   currentFlowIdRef.current = currentFlowId;
 
-  // Sync the URL whenever currentFlowId changes
+  // Sync the URL whenever currentFlowId changes (preserve parent/nodeparent/scopemode)
   useEffect(() => {
     if (typeof window !== "undefined") {
       const url = new URL(window.location.href);
@@ -82,9 +82,34 @@ function Flow() {
       } else {
         url.searchParams.set("flow", currentFlowId);
       }
+      // Remove view param when navigating to a flow
+      url.searchParams.delete("view");
       window.history.replaceState({}, "", url.toString());
     }
   }, [currentFlowId]);
+
+  // Navigate to a flow from the dashboard
+  const handleNavigateToFlow = useCallback((flowId) => {
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (flowId === "flow-main") {
+        url.searchParams.delete("flow");
+      } else {
+        url.searchParams.set("flow", flowId);
+      }
+      url.searchParams.delete("view");
+      window.location.href = url.toString();
+    }
+  }, []);
+
+  // Close dashboard and go back to the flow editor
+  const handleCloseDashboard = useCallback(() => {
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("view");
+      window.location.href = url.toString();
+    }
+  }, []);
 
   // --- Persistence (save/load/WS sync) ---
   const { loaded, flowName, setFlowName, saveStatus, saveImmediately, triggerSave, showDashboardOnLoad } =
@@ -92,45 +117,67 @@ function Flow() {
 
   // Show the dashboard on load if the ?flow=xxx didn't exist in DB
   useEffect(() => {
-    if (loaded && showDashboardOnLoad) {
-      setShowFlowsDashboard(true);
+    if (loaded && showDashboardOnLoad && !viewDashboard) {
+      // Navigate to the dashboard page instead of showing a popup
+      if (typeof window !== "undefined") {
+        const url = new URL(window.location.href);
+        url.searchParams.set("view", "dashboard");
+        window.location.href = url.toString();
+      }
     }
-  }, [loaded, showDashboardOnLoad]);
+  }, [loaded, showDashboardOnLoad, viewDashboard]);
+
+  // Handle assignFlow result from ScopeNode's dashboard selection
+  // ?assignFlow=flowId&assignFlowName=name&returnNode=nodeId
+  useEffect(() => {
+    if (!loaded || viewDashboard) return;
+    if (typeof window === "undefined") return;
+
+    const params = new URLSearchParams(window.location.search);
+    const assignFlow = params.get("assignFlow");
+    const assignFlowName = params.get("assignFlowName");
+    const returnNode = params.get("returnNode");
+
+    if (!assignFlow || !returnNode) return;
+
+    // Update the scope node with the selected flow
+    setNodes((nds) =>
+      nds.map((n) => {
+        if (n.id === returnNode) {
+          return {
+            ...n,
+            data: {
+              ...n.data,
+              scopeFlowId: assignFlow,
+              scopeFlowName: assignFlowName || assignFlow,
+            },
+          };
+        }
+        return n;
+      })
+    );
+
+    // Clean up the URL params to avoid re-applying on re-render
+    const url = new URL(window.location.href);
+    url.searchParams.delete("assignFlow");
+    url.searchParams.delete("assignFlowName");
+    url.searchParams.delete("returnNode");
+    window.history.replaceState({}, "", url.toString());
+
+    // Use triggerSave (debounced) instead of saveImmediately —
+    // gives React time to re-render so nodesRef.current is up to date
+    triggerSave();
+  }, [loaded, viewDashboard, setNodes, triggerSave]);
 
   // When the flow name changes, derive a new ID from it (name = identity)
   // Check uniqueness in the DB, warn the user if it's taken.
   const [nameError, setNameError] = useState(null);
   const handleSetFlowName = useCallback(async (newName) => {
     if (!newName || !newName.trim()) return;
-    const slug = nameToSlug(newName);
-    if (slug === currentFlowId) {
-      setFlowName(newName);
-      setTimeout(saveImmediately, 0);
-      setNameError(null);
-      return;
-    }
-    try {
-      const flows = await listFlows();
-      const isTaken = (flows || []).some((f) => f.id === slug);
-      if (isTaken) {
-        setNameError(`A flow named "${newName}" already exists`);
-        return;
-      }
-      setNameError(null);
-      // Migrate: save under new ID, delete old
-      setFlowName(newName);
-      const flow = serializeFlow(nodesRef.current, edgesRef.current, slug);
-      flow.name = newName;
-      await saveFlow(flow);
-      try { await deleteFlowById(currentFlowId); } catch { }
-      setCurrentFlowId(slug);
-    } catch {
-      // Fallback: just save with slugified name without migration
-      setFlowName(newName);
-      setTimeout(saveImmediately, 0);
-      setNameError(null);
-    }
-  }, [setFlowName, currentFlowId, saveImmediately]);
+    setNameError(null);
+    setFlowName(newName);
+    setTimeout(saveImmediately, 0);
+  }, [setFlowName, saveImmediately]);
 
   // Handle loading a flow from the dashboard
   const handleLoadFlow = useCallback(
@@ -230,6 +277,13 @@ function Flow() {
             outputs: [{ name: "result" }],
             code: `# Merge results from all parallel branches.\n# Each branch's output is available as a variable.\nresult = {\n    "branch_1": branch_output_1,\n}\n`,
           };
+        } else if (type === "scopeNode") {
+          defaultData = {
+            ...defaultData,
+            variables: [{ name: "input1", value: "" }],
+            outputs: [{ name: "result" }],
+            code: `# {{Node_Blocks}} will be replaced with the inner subgraph's code.\n# Input variables are available directly.\n# Assign to output variables to send downstream.\n\nfor item in input1:\n    {{Node_Blocks}}`,
+          };
         }
 
         return nds.concat({
@@ -286,6 +340,7 @@ function Flow() {
           updateNodeData(n.id, updatedData);
           triggerSave();
         },
+        flowId: currentFlowId,
         openModal: (m) => setModal(m),
         onPlay: handlePlay,
         running: isExecuting,
@@ -342,6 +397,16 @@ function Flow() {
     reactFlowInstance.current = rfi;
   }, []);
 
+  // ─── Full-page Dashboard ───
+  if (viewDashboard) {
+    return (
+      <FlowDashboardPage
+        onNavigateToFlow={handleNavigateToFlow}
+        onClose={handleCloseDashboard}
+      />
+    );
+  }
+
   if (!loaded) {
     return (
       <div className="app">
@@ -370,7 +435,6 @@ function Flow() {
           if (terminal) handlePlay(terminal, true);
         }}
         isExecuting={isExecuting}
-        onOpenFlowsDashboard={() => setShowFlowsDashboard(true)}
       />
       <div className={`flow-area ${isExecuting ? "flow-executing" : ""}`}>
         {ttsPlaying && (
@@ -461,14 +525,6 @@ function Flow() {
           document.body
         )}
 
-      <FlowsDashboard
-        show={showFlowsDashboard}
-        onClose={() => setShowFlowsDashboard(false)}
-        onLoadFlow={handleLoadFlow}
-        nodesRef={nodesRef}
-        edgesRef={edgesRef}
-        currentFlowId={currentFlowId}
-      />
     </div>
   );
 }
