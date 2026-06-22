@@ -69,6 +69,9 @@ class ScopeEmitter(BaseEmitter):
                 )
             )
 
+        # Extract output variable names (needed before Step 3 for live reporting)
+        output_names = list(output_defs.keys()) if output_defs else []
+
         # Step 3: Build the combined code string (replace {{Node_Blocks}})
         if SCOPE_BLOCK_PLACEHOLDER in user_code:
             # Find the LAST non-comment occurrence of {{Node_Blocks}}
@@ -92,21 +95,57 @@ class ScopeEmitter(BaseEmitter):
                     )
                 else:
                     indented_inner = inner_code_str
-                # Replace only the LAST non-comment occurrence
+                # Replace only the LAST non-comment occurrence.
                 before, after = user_code.rsplit(SCOPE_BLOCK_PLACEHOLDER, 1)
-                full_code = before + indented_inner + after
+                # Also inject live result reporting code right after the inner
+                # subgraph code, so the scope's result is stored and the
+                # on_node_result callback fires on EVERY while-loop iteration
+                # (critical for autoRun=False where _scope_exec blocks forever).
+                _live_report_lines = []
+                if output_names:
+                    _out_items = ", ".join(
+                        f"\"out-{n}\": {n}" for n in output_names
+                    )
+                    _live_report_lines.append(
+                        f"results['{node_id}'] = {{'node_id': '{node_id}', 'node_type': 'scopeNode', 'outputs': {{{_out_items}}}}}"
+                    )
+                    _live_report_lines.append(
+                        f"_callbacks.get('on_node_result', lambda _: None)(results['{node_id}'])"
+                    )
+                _live_report_code = "\n" + "\n".join(
+                    (indent + line) if line.strip() else line
+                    for line in _live_report_lines
+                ) if _live_report_lines else ""
+                full_code = before + indented_inner + _live_report_code + after
             else:
                 # Only found in comments — don't replace, use code as-is
                 full_code = user_code
 
-        # Step 4: Extract output variable names from output_defs
-        output_names = list(output_defs.keys()) if output_defs else []
-
         # Step 5: Call _scope_exec with the combined code
         # (_scope_outputs, _scope_stdout, _scope_error) = _scope_exec(
         #     code, _inputs, output_names, results, _callbacks, skip_map, cache,
-        #     node_id=node_id
+        #     node_id=node_id, dynamic_inputs=...
         # )
+        # Check if any inputs should be dynamically resolved from results
+        # (used when upstream is a collector node with autoRun=False)
+        _scope_kwargs = [
+            ast.keyword(
+                arg="node_id",
+                value=ast.Constant(node_id),
+            ),
+            ast.keyword(
+                arg="persistent_locals",
+                value=ast.Constant(persistent_locals),
+            ),
+        ]
+        _dynamic_inputs = config.get("_dynamic_inputs")
+        if _dynamic_inputs:
+            _scope_kwargs.append(
+                ast.keyword(
+                    arg="dynamic_inputs",
+                    value=ast.Constant(_dynamic_inputs),
+                ),
+            )
         stmts.append(
             ast.Assign(
                 targets=[
@@ -133,16 +172,7 @@ class ScopeEmitter(BaseEmitter):
                         ast.Name(id="skip_map", ctx=ast.Load()),
                         ast.Name(id="cache", ctx=ast.Load()),
                     ],
-                    keywords=[
-                        ast.keyword(
-                            arg="node_id",
-                            value=ast.Constant(node_id),
-                        ),
-                        ast.keyword(
-                            arg="persistent_locals",
-                            value=ast.Constant(persistent_locals),
-                        ),
-                    ],
+                    keywords=_scope_kwargs,
                 ),
             )
         )

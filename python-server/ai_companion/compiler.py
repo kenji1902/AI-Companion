@@ -782,6 +782,18 @@ class PipelineCompiler:
                 scope_config = dict(config)
                 scope_config["_inner_code"] = inner_code
 
+                # If this scope is downstream of a collector with autoRun=False,
+                # inject dynamic_inputs so its input variables re-read from results
+                # in real-time (instead of being frozen at scope start).
+                _auto_run = collector_config.get("autoRun", True)
+                if has_collector and collector_node_id and not _auto_run:
+                    _upstream_dynamic = {}
+                    for _src_id, _src_key, _tgt_key, _is_fb in schemas:
+                        if _src_id == collector_node_id:
+                            _upstream_dynamic[_tgt_key] = (_src_id, _src_key)
+                    if _upstream_dynamic:
+                        scope_config["_dynamic_inputs"] = _upstream_dynamic
+
                 # Wrap with skip check like other nodes
                 skip_body = [
                     ast.Assign(

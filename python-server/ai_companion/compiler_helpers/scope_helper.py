@@ -12,6 +12,35 @@ import sys as _sys
 import io as _io
 import traceback as _traceback
 
+
+class _DynamicInputLocals(dict):
+    """Locals dict that dynamically resolves certain keys from results.
+
+    Used when a scope node's upstream source is async (e.g. a collector node).
+    The scope's input variable (e.g. `input1`) will re-read from the source
+    node's latest output on every access, instead of using a frozen value.
+
+    exec() calls __getitem__ on the LOCALS dict for LOAD_NAME lookups,
+    so we override __getitem__ here (NOT on the globals dict).
+
+    Args:
+        base: Base locals dict
+        results: The shared results dict
+        upstream_map: dict of input_name -> (source_node_id, output_handle)
+    """
+    def __init__(self, base, results, upstream_map):
+        super().__init__(base)
+        self._results = results
+        self._upstream_map = upstream_map
+
+    def __getitem__(self, key):
+        if key in self._upstream_map:
+            src_id, src_key = self._upstream_map[key]
+            # Always return from results (even if None) instead of falling
+            # through to super().__getitem__ which raises KeyError -> NameError
+            return self._results.get(src_id, {}).get("outputs", {}).get(src_key)
+        return super().__getitem__(key)
+
 # Persistent scope state — keyed by node_id.
 # Survives across collector ticks so scope code can accumulate state
 # without relying on the results dict.
@@ -32,7 +61,7 @@ def _scope_clear_persist():
     _scope_persist.clear()
 
 
-def _scope_exec(code, inputs, output_names, results, _callbacks, skip_map, cache, node_id=None, persistent_locals=False):
+def _scope_exec(code, inputs, output_names, results, _callbacks, skip_map, cache, node_id=None, persistent_locals=False, dynamic_inputs=None):
     """
     Execute scope code with {{Node_Blocks}} already replaced.
 
@@ -54,6 +83,10 @@ def _scope_exec(code, inputs, output_names, results, _callbacks, skip_map, cache
         cache: Cache dict (inner nodes use for caching)
         node_id: optional node ID for routing stdout to the right node
         persistent_locals: When True, _scope_state persists across invocations
+        dynamic_inputs: optional dict of input_name -> (source_node_id, output_handle).
+                        When provided, those inputs re-read from results on each
+                        access instead of using frozen values. Used when upstream
+                        is a collector node (async source).
 
     Returns:
         (outputs: dict, stdout_text: str, error: str or None)
@@ -76,38 +109,68 @@ def _scope_exec(code, inputs, output_names, results, _callbacks, skip_map, cache
         if _scope_stdout_cb and text:
             _scope_stdout_cb(text)
 
+    # Determine which inputs should be dynamic (re-read from results on each access)
+    _dynamic_names = set(dynamic_inputs.keys()) if dynamic_inputs else set()
+
     # Include caller's module globals so inner node code can access
     # module-level helpers like _transform_exec, _skip_downstream, etc.
     _caller_globals = _sys._getframe(1).f_globals
-    _exec_globals = dict(_caller_globals)
-    _exec_globals.update({
-        "results": results,
-        "_callbacks": _callbacks,
-        "skip_map": skip_map,
-        "cache": cache,
-        "_scope_inputs": inputs,
-        "_scope_state": _scope_get_state(node_id),
-        "print": _capture_print,
-    })
 
-    # Inject input variables into globals so the user's code can use them directly
-    _exec_globals.update(inputs)
+    if _dynamic_names:
+        # Use _DynamicInputLocals so certain inputs re-read from results dynamically.
+        # exec() calls __getitem__ on the LOCALS dict for LOAD_NAME, so we put the
+        # dynamic resolution layer on locals, not globals.
+        _exec_globals = dict(_caller_globals)
+        _exec_globals.update({
+            "results": results,
+            "_callbacks": _callbacks,
+            "skip_map": skip_map,
+            "cache": cache,
+            "_scope_inputs": inputs,
+            "_scope_state": _scope_get_state(node_id),
+            "print": _capture_print,
+        })
+        # Put all input names in globals (static values used as fallback)
+        _exec_globals.update(inputs)
 
-    # Also create a locals dict with inputs + output vars initialized to None
-    # When persistent_locals is True, reuse the cached locals so state survives
-    if persistent_locals and node_id and node_id in _scope_persist:
-        _exec_locals = _scope_persist[node_id]
-        # Update input values for the new tick
-        _exec_locals.update(inputs)
-        # Re-initialize output vars to None each tick
+        # Build locals dict with dynamic resolution for certain input names.
+        # Put static inputs + output vars in the base locals dict.
+        _static_locals = {}
+        for _k, _v in inputs.items():
+            if _k not in _dynamic_names:
+                _static_locals[_k] = _v
         for name in output_names:
-            _exec_locals[name] = None
+            _static_locals[name] = None
+        _exec_locals = _DynamicInputLocals(_static_locals, results, dynamic_inputs)
     else:
-        _exec_locals = dict(inputs)
-        for name in output_names:
-            _exec_locals[name] = None
-        if persistent_locals and node_id:
-            _scope_persist[node_id] = _exec_locals
+        _exec_globals = dict(_caller_globals)
+        _exec_globals.update({
+            "results": results,
+            "_callbacks": _callbacks,
+            "skip_map": skip_map,
+            "cache": cache,
+            "_scope_inputs": inputs,
+            "_scope_state": _scope_get_state(node_id),
+            "print": _capture_print,
+        })
+        # Inject input variables into globals so the user's code can use them directly
+        _exec_globals.update(inputs)
+
+        # Also create a locals dict with inputs + output vars initialized to None
+        # When persistent_locals is True, reuse the cached locals so state survives
+        if persistent_locals and node_id and node_id in _scope_persist:
+            _exec_locals = _scope_persist[node_id]
+            # Update input values for the new tick
+            _exec_locals.update(inputs)
+            # Re-initialize output vars to None each tick
+            for name in output_names:
+                _exec_locals[name] = None
+        else:
+            _exec_locals = dict(inputs)
+            for name in output_names:
+                _exec_locals[name] = None
+            if persistent_locals and node_id:
+                _scope_persist[node_id] = _exec_locals
 
     # ─── Wrap _transform_exec to share scope variables with inner nodes ───
     # Inner transform nodes run in their own isolated namespace via _transform_exec.
