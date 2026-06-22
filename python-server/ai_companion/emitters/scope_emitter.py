@@ -33,6 +33,7 @@ class ScopeEmitter(BaseEmitter):
         var_defs = config.get("inputs", {})
         output_defs = config.get("outputs", {})
         node_label = node.get("data", {}).get("label", "Scope")
+        persistent_locals = config.get("persistentLocals", False)
 
         # The compiler injects the inner subgraph's emitted code into config
         inner_code_str = config.get("_inner_code", "")
@@ -136,6 +137,10 @@ class ScopeEmitter(BaseEmitter):
                         ast.keyword(
                             arg="node_id",
                             value=ast.Constant(node_id),
+                        ),
+                        ast.keyword(
+                            arg="persistent_locals",
+                            value=ast.Constant(persistent_locals),
                         ),
                     ],
                 ),

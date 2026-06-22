@@ -46,7 +46,7 @@ def _skip_downstream(decider_id, downstream_ids, results, skip_map):
             skip_map[node_id] = True
 
 
-def _transform_exec(code, inputs, output_defs, _on_stdout=None):
+def _transform_exec(code, inputs, output_defs, _on_stdout=None, show_all_vars=False):
     """
     Execute user code with inputs, capture stdout.
 
@@ -99,12 +99,13 @@ def _transform_exec(code, inputs, output_defs, _on_stdout=None):
             _val = _exec_snapshot.get(_out_name, _exec_snapshot.get("result", None))
             _outputs[f"out-{_out_name}"] = _val
         # Also capture any other user-modified variables (for scope bridging)
-        _user_vars = {k: v for k, v in _exec_snapshot.items()
-                      if not k.startswith("_") and k not in ("__builtins__", "__name__", "print", "inputs")}
-        for _k in list(output_defs):
-            _user_vars.pop(_k, None)
-        if _user_vars:
-            _outputs["_all_vars"] = _user_vars
+        if show_all_vars:
+            _user_vars = {k: v for k, v in _exec_snapshot.items()
+                          if not k.startswith("_") and k not in ("__builtins__", "__name__", "print", "inputs")}
+            for _k in list(output_defs):
+                _user_vars.pop(_k, None)
+            if _user_vars:
+                _outputs["_all_vars"] = _user_vars
     else:
         # No output defs: look for 'result', then fallback to all user-defined locals
         _val = _exec_snapshot.get("result")

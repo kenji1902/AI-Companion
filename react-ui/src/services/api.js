@@ -51,6 +51,15 @@ export async function deleteFlowById(flowId) {
 }
 
 /**
+ * Fetch available audio, camera, and monitor devices from the backend.
+ */
+export async function fetchDevices() {
+  const res = await fetch(`${API_BASE}/api/devices`);
+  if (!res.ok) throw new Error(`Device list failed: ${res.status}`);
+  return res.json();
+}
+
+/**
  * Execute a single node on the backend with resolved inputs.
  */
 export async function executeNode(nodeId, nodeType, nodeLabel, inputs, config) {
@@ -198,17 +207,20 @@ export function executeFlow(startNodeId, nodes, edges, options = {}) {
 
       while (true) {
         const { done, value } = await reader.read();
-        if (done) break;
+        if (done) {
+          console.log("[SSE] Stream done (reader closed)");
+          break;
+        }
 
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split("\n");
         buffer = lines.pop() || "";
-        // console.log(lines)
 
         for (const line of lines) {
           if (line.startsWith("data: ")) {
             try {
               const msg = JSON.parse(line.slice(6));
+              console.log(`[SSE] event: ${msg.type}`, msg.type === "node_result" ? { node_id: msg.data?.node_id, outputs: msg.data?.outputs } : msg.data);
               switch (msg.type) {
                 case "order":
                   callbacks.onOrder(msg.data);

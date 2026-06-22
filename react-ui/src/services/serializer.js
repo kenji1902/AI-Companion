@@ -92,7 +92,7 @@ export function deserializeFlow(flow) {
   });
 
   // Build a color map from node types
-    const EDGE_COLOR_MAP = {
+  const EDGE_COLOR_MAP = {
     inputNode: getComputedStyle(document.documentElement).getPropertyValue("--accent-green").trim(),
     llmNode: getComputedStyle(document.documentElement).getPropertyValue("--accent-indigo").trim(),
     outputNode: getComputedStyle(document.documentElement).getPropertyValue("--accent-amber").trim(),
@@ -102,7 +102,30 @@ export function deserializeFlow(flow) {
     voiceNode: getComputedStyle(document.documentElement).getPropertyValue("--accent-cyan").trim(),
   };
 
-  const edges = (flow.edges || []).map((e) => {
+  // Build a map of node variables for edge validation
+  const nodeVarMap = {};
+  for (const n of nodes) {
+    const inputs = n.data?.variables || [];
+    const vars = new Set(inputs.map(v => v.name));
+    // Also check deserialized config inputs for scope/other nodes
+    const configInputs = flow.nodes.find(fn => fn.id === n.id)?.config?.inputs || {};
+    Object.keys(configInputs).forEach(k => vars.add(k));
+    nodeVarMap[n.id] = vars;
+  }
+
+  const edges = (flow.edges || []).filter((e) => {
+    // Validate var- handles against the target node's declared variables.
+    // This prevents stale edges when a variable input is renamed or deleted.
+    if (e.targetHandle && e.targetHandle.startsWith("var-")) {
+      const varName = e.targetHandle.slice(4);
+      const targetVars = nodeVarMap[e.target];
+      if (targetVars && !targetVars.has(varName)) {
+        console.warn(`[Serializer] Dropping stale edge: ${e.source}[${e.sourceHandle}] -> ${e.target}[${e.targetHandle}] (variable "${varName}" not found)`);
+        return false;
+      }
+    }
+    return true;
+  }).map((e) => {
     const sourceNode = nodes.find((n) => n.id === e.source);
     const color = EDGE_COLOR_MAP[sourceNode?.type] || "#3a3a3e";
     return {

@@ -7,8 +7,10 @@
  *   - settingsConfig: { buildConfig, serializeConfig, deserializeConfig } helpers
  */
 
-export function useNodeSettings(data) {
+export function useNodeSettings(data, extraSettings = []) {
   const includeInResults = data?.includeInResults !== false;
+  const persistentLocals = data?.persistentLocals === true;
+  const hideAllVars = data?.hideAllVars === true;
 
   const openSettings = (label) => {
     data?.openModal?.({
@@ -23,11 +25,12 @@ export function useNodeSettings(data) {
           value: includeInResults,
           onChange: (val) => data?.onUpdate?.({ includeInResults: val }),
         },
+        ...extraSettings,
       ],
     });
   };
 
-  return { includeInResults, openSettings };
+  return { includeInResults, persistentLocals, hideAllVars, openSettings };
 }
 
 /**

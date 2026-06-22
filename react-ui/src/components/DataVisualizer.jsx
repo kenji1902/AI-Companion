@@ -111,6 +111,7 @@ export default function DataVisualizer({ results, show, onClose, onOpen, isExecu
 function NodeResultCard({ result, index, isExecuting, onViewOutput }) {
   const [collapsed, setCollapsed] = useState(false);
   const { node_id, node_type, node_label, outputs, execution_log, error, _status } = result;
+  //console.log(`[Card] ${node_id} type=${node_type} status=${_status} outputs=`, JSON.stringify(outputs));
   const hasError = !!error;
   const stepNumber = index + 1;
   const status = _status || "done";

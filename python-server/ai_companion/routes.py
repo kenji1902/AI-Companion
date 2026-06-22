@@ -6,11 +6,13 @@ terminal WebSocket, and streaming results via SSE.
 import json
 import asyncio
 import threading
+import queue
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Request
 from fastapi.responses import StreamingResponse
 from .terminal_handler import handle_terminal_ws
 from .compiler import PipelineCompiler
 from .flow_store import load_flow, save_flow, list_flows, delete_flow
+from .devices import get_all_devices
 
 router = APIRouter()
 
@@ -18,6 +20,12 @@ router = APIRouter()
 @router.get("/health")
 def health():
     return {"status": "ok", "service": "ai-companion-python"}
+
+
+@router.get("/devices")
+def api_list_devices():
+    """List available audio, camera, and monitor devices on this machine."""
+    return get_all_devices()
 
 
 @router.get("/flows")
@@ -117,12 +125,17 @@ async def api_run_flow(request: Request):
             yield f"data: {json.dumps({'type': 'error', 'data': {'error': f'Compilation failed: {e}'}}, default=str)}\n\n"
             return
 
-        event_queue = asyncio.Queue()
+        event_queue = queue.Queue()  # thread-safe Queue (callbacks fire from background thread)
+        flow_ns = {}  # Will hold the compiled script's namespace
 
         def on_node_start(node_id):
-            event_queue.put_nowait({"type": "node_start", "data": {"node_id": node_id}})
+            event_queue.put({"type": "node_start", "data": {"node_id": node_id}})
 
         def on_node_result(result):
+            # Debug: log collector bundle
+            if result.get("node_type") == "collectorNode":
+                import sys
+                print(f"[BACKEND] collector result outputs: {result.get('outputs', {})}", file=sys.stderr)
             # Resolve any Future objects in the result for SSE serialization
             # without mutating the original results dict (which compiled code still uses).
             if "outputs" in result:
@@ -131,15 +144,15 @@ async def api_run_flow(request: Request):
                 # Clone the result dict so we don't mutate the original
                 safe_result = dict(result)
                 safe_result["outputs"] = resolved_outputs
-                event_queue.put_nowait({"type": "node_result", "data": safe_result})
+                event_queue.put({"type": "node_result", "data": safe_result})
             else:
-                event_queue.put_nowait({"type": "node_result", "data": result})
+                event_queue.put({"type": "node_result", "data": result})
 
         def on_node_stdout(node_id, line):
-            event_queue.put_nowait({"type": "stdout", "data": {"node_id": node_id, "line": line}})
+            event_queue.put({"type": "stdout", "data": {"node_id": node_id, "line": line}})
 
         def on_node_tts(node_id, token, tts_model="", tts_voice=""):
-            event_queue.put_nowait({
+            event_queue.put({
                 "type": "tts",
                 "data": {
                     "node_id": node_id,
@@ -151,10 +164,10 @@ async def api_run_flow(request: Request):
 
         def run_compiled_thread():
             """Execute the compiled script in a background thread."""
+            nonlocal flow_ns
             try:
-                ns = {}
-                exec(script, ns)
-                ns["compiled_flow"](
+                exec(script, flow_ns)
+                flow_ns["compiled_flow"](
                     results=None,
                     _callbacks={
                         "on_node_start": on_node_start,
@@ -164,19 +177,42 @@ async def api_run_flow(request: Request):
                     },
                 )
             except Exception as e:
-                event_queue.put_nowait({"type": "error", "data": {"error": str(e)}})
+                event_queue.put({"type": "error", "data": {"error": str(e)}})
             finally:
-                event_queue.put_nowait({"type": "complete", "data": {}})
+                # Cleanup mic streams to release audio hardware
+                cleanup_mic = flow_ns.get("_cleanup_mic_streams")
+                if cleanup_mic:
+                    try:
+                        cleanup_mic()
+                    except Exception:
+                        pass
+                # Cleanup scope persistent state
+                cleanup_scope = flow_ns.get("_scope_clear_persist")
+                if cleanup_scope:
+                    try:
+                        cleanup_scope()
+                    except Exception:
+                        pass
+                event_queue.put({"type": "complete", "data": {}})
 
         thread = threading.Thread(target=run_compiled_thread, daemon=True)
         thread.start()
 
-        while True:
-            event = await event_queue.get()
-            yield f"data: {json.dumps(event, default=str)}\n\n"
-            await asyncio.sleep(0)
-            if event["type"] in ("complete", "error"):
-                break
+        try:
+            done = False
+            while not done:
+                # Poll thread-safe Queue from async context
+                while not event_queue.empty():
+                    event = event_queue.get_nowait()
+                    yield f"data: {json.dumps(event, default=str)}\n\n"
+                    if event["type"] in ("complete", "error"):
+                        done = True
+                        break
+                await asyncio.sleep(0.01)  # small sleep to yield to event loop
+        except asyncio.CancelledError:
+            # Client disconnected — stop the persistent flow
+            if "_flow_stop_event" in flow_ns:
+                flow_ns["_flow_stop_event"].set()
 
     return StreamingResponse(
         event_stream(),

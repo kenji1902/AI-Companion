@@ -31,6 +31,7 @@ class TransformEmitter(BaseEmitter):
         output_defs = config.get("outputs", {})
         node_label = node.get("data", {}).get("label", "Transform")
         async_mode = config.get("asyncMode", False)
+        show_all_vars = config.get("showAllVars", False)
 
         stmts = []
 
@@ -175,7 +176,12 @@ class TransformEmitter(BaseEmitter):
                             output_defs_dict or ast.Constant(None),
                             _on_stdout_var,
                         ],
-                        keywords=[],
+                        keywords=[
+                            ast.keyword(
+                                arg="show_all_vars",
+                                value=ast.Constant(show_all_vars),
+                            ),
+                        ],
                     ),
                 )
             )

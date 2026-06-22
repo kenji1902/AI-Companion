@@ -43,6 +43,7 @@ export const executor = {
       scopeFlowId: data.scopeFlowId || "",
       scopeFlowName: data.scopeFlowName || "",
       includeInResults: data.includeInResults !== false,
+      persistentLocals: data.persistentLocals === true,
     };
   },
   serializeConfig(node) {
@@ -62,6 +63,7 @@ export const executor = {
       scopeFlowId: data.scopeFlowId || "",
       scopeFlowName: data.scopeFlowName || "",
       includeInResults: data.includeInResults !== false,
+      persistentLocals: data.persistentLocals === true,
     };
   },
   deserializeConfig(config) {
@@ -80,6 +82,7 @@ export const executor = {
       scopeFlowId: config.scopeFlowId || "",
       scopeFlowName: config.scopeFlowName || "",
       includeInResults: config.includeInResults !== false,
+      persistentLocals: config.persistentLocals === true,
     };
   },
   execute(nodeId, nodeType, nodeLabel, inputs, config, onStdout) {
@@ -103,7 +106,15 @@ export const executor = {
 
 export default function ScopeNode({ data, selected }) {
   const { label, description, executing, openLabelModal, openDescModal } = useNodeMeta(data);
-  const { includeInResults, openSettings } = useNodeSettings(data);
+  const { includeInResults, persistentLocals, openSettings } = useNodeSettings(data, [
+    {
+      id: "persistentLocals",
+      label: "Persistent Locals",
+      description: "Keep local variables alive across invocations (use _scope_state to persist data)",
+      value: data.persistentLocals === true,
+      onChange: (val) => data.onUpdate?.({ persistentLocals: val }),
+    },
+  ]);
   const inputs = useVariableInputs(data);
   const outputs = useDynamicOutputs(data);
 

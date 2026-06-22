@@ -10,6 +10,7 @@ from .output_emitter import OutputEmitter
 from .splitter_emitter import SplitterEmitter
 from .join_emitter import JoinEmitter
 from .scope_emitter import ScopeEmitter
+from .collector_emitter import CollectorEmitter
 
 # Registry: node_type -> emitter instance
 _emitters = {}
@@ -37,3 +38,4 @@ register("outputNode", OutputEmitter())
 register("splitterNode", SplitterEmitter())
 register("joinNode", JoinEmitter())
 register("scopeNode", ScopeEmitter())
+register("collectorNode", CollectorEmitter())

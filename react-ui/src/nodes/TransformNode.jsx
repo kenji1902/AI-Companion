@@ -38,6 +38,8 @@ export const executor = {
       code: data.code || "",
       asyncMode: data.asyncMode || false,
       includeInResults: data.includeInResults !== false,
+      persistentLocals: data.persistentLocals === true,
+      showAllVars: data.showAllVars === true,
     };
   },
   serializeConfig(node) {
@@ -57,6 +59,8 @@ export const executor = {
       asyncMode: data.asyncMode || false,
       functionInputs: data.functionInputs || [],
       includeInResults: data.includeInResults !== false,
+      persistentLocals: data.persistentLocals === true,
+      showAllVars: data.showAllVars === true,
     };
   },
   deserializeConfig(config) {
@@ -76,6 +80,8 @@ export const executor = {
       asyncMode: config.asyncMode || false,
       functionInputs: config.functionInputs || [],
       includeInResults: config.includeInResults !== false,
+      persistentLocals: config.persistentLocals === true,
+      showAllVars: config.showAllVars === true,
     };
   },
   execute(nodeId, nodeType, nodeLabel, inputs, config, onStdout) {
@@ -99,7 +105,22 @@ export const executor = {
 
 export default function TransformNode({ data, selected }) {
   const { label, description, executing, openLabelModal, openDescModal } = useNodeMeta(data);
-  const { includeInResults, openSettings } = useNodeSettings(data);
+  const { includeInResults, persistentLocals, hideAllVars, openSettings } = useNodeSettings(data, [
+    {
+      id: "persistentLocals",
+      label: "Persistent Locals",
+      description: "Keep local variables alive across invocations (use _scope_state to persist data)",
+      value: data.persistentLocals === true,
+      onChange: (val) => data.onUpdate?.({ persistentLocals: val }),
+    },
+    {
+      id: "showAllVars",
+      label: "Show All Vars",
+      description: "Show _all_vars output in execution results (hidden by default)",
+      value: data.showAllVars === true,
+      onChange: (val) => data.onUpdate?.({ showAllVars: val }),
+    },
+  ]);
   const inputs = useVariableInputs(data);
   const fnInputs = useFunctionInputs(data);
   const outputs = useDynamicOutputs(data);

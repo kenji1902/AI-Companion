@@ -1,6 +1,5 @@
 import React, { useState, useCallback, useRef, useMemo, useEffect } from "react";
 import ReactFlow, {
-  addEdge,
   Background,
   Controls,
   MiniMap,
@@ -233,7 +232,27 @@ function Flow() {
         return;
       }
 
-      setEdges((eds) => addEdge({ ...params, style: getEdgeStyle(src), animated: true }, eds));
+      // Build edge directly instead of using addEdge() to bypass
+      // React Flow's internal handle validation (error #008).
+      // addEdge() checks if source/target handles exist in its internal
+      // registry, which can fail after variable renames before React
+      // has flushed all pending effects.
+      const edgeId = `reactflow__edge-${params.source}${params.sourceHandle || "output"}-${params.target}${params.targetHandle || "input"}`;
+      const newEdge = {
+        id: edgeId,
+        source: params.source,
+        sourceHandle: params.sourceHandle,
+        target: params.target,
+        targetHandle: params.targetHandle,
+        style: getEdgeStyle(src),
+        animated: true,
+      };
+
+      setEdges((eds) => {
+        // Check if this edge already exists to avoid duplicates
+        if (eds.find((e) => e.id === edgeId)) return eds;
+        return [...eds, newEdge];
+      });
       setTimeout(saveImmediately, 0);
     },
     [setEdges, saveImmediately]

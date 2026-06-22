@@ -1,6 +1,6 @@
 import React from "react";
 import "../styles/Sidebar.css";
-import { ArrowUpFromDot, Bot, ArrowLeftRight, ArrowDownToDot, GitFork, GitMerge, Volume2, FolderOpen, Box, ArrowLeft } from "lucide-react";
+import { ArrowUpFromDot, Bot, ArrowLeftRight, ArrowDownToDot, GitFork, GitMerge, Volume2, FolderOpen, Box, Database, ArrowLeft } from "lucide-react";
 
 const ICON_MAP = {
   inputNode: ArrowUpFromDot,
@@ -11,10 +11,11 @@ const ICON_MAP = {
   joinNode: GitMerge,
   voiceNode: Volume2,
   scopeNode: Box,
+  collectorNode: Database,
 };
 
 const nodeTypesList = [
-  { type: "inputNode", label: "Input", iconClass: "input-icon", desc: "Entry point" },
+  { type: "inputNode", label: "Input", iconClass: "input-icon", desc: "Multi-source perception hub" },
   { type: "llmNode", label: "LLM", iconClass: "llm-icon", desc: "Language model" },
   { type: "transformNode", label: "Transform", iconClass: "transform-icon", desc: "Process data" },
   { type: "splitterNode", label: "Splitter", iconClass: "splitter-icon", desc: "Fan-out to parallel branches" },
@@ -22,7 +23,7 @@ const nodeTypesList = [
   { type: "voiceNode", label: "Voice", iconClass: "voice-icon", desc: "Text-to-speech (TTS)" },
   { type: "outputNode", label: "Output", iconClass: "output-icon", desc: "Result" },
   { type: "scopeNode", label: "Scope", iconClass: "scope-icon", desc: "Subgraph container with {{Node_Blocks}}" },
-
+  { type: "collectorNode", label: "Collector", iconClass: "collector-icon", desc: "Aggregate source threads" },
 ];
 
 const onDragStart = (event, nodeType) => {
@@ -94,8 +95,8 @@ export default function Sidebar({
             }}
             title="Go back to the parent flow"
           >
-            <ArrowLeft size={14} />
-            Back to Main Flow
+          <ArrowLeft size={14} />
+            Back to {parentFlowId}
           </button>
         </div>
       ) : (

@@ -12,8 +12,27 @@ import sys as _sys
 import io as _io
 import traceback as _traceback
 
+# Persistent scope state — keyed by node_id.
+# Survives across collector ticks so scope code can accumulate state
+# without relying on the results dict.
+_scope_persist = {}
 
-def _scope_exec(code, inputs, output_names, results, _callbacks, skip_map, cache, node_id=None):
+
+def _scope_get_state(node_id):
+    """Get or create a persistent state dict for the given scope node."""
+    if node_id is None:
+        return {}
+    if node_id not in _scope_persist:
+        _scope_persist[node_id] = {}
+    return _scope_persist[node_id]
+
+
+def _scope_clear_persist():
+    """Clear all cached scope state. Call when the flow stops."""
+    _scope_persist.clear()
+
+
+def _scope_exec(code, inputs, output_names, results, _callbacks, skip_map, cache, node_id=None, persistent_locals=False):
     """
     Execute scope code with {{Node_Blocks}} already replaced.
 
@@ -34,6 +53,7 @@ def _scope_exec(code, inputs, output_names, results, _callbacks, skip_map, cache
         skip_map: Skip map dict (inner nodes use for skip checks)
         cache: Cache dict (inner nodes use for caching)
         node_id: optional node ID for routing stdout to the right node
+        persistent_locals: When True, _scope_state persists across invocations
 
     Returns:
         (outputs: dict, stdout_text: str, error: str or None)
@@ -66,6 +86,7 @@ def _scope_exec(code, inputs, output_names, results, _callbacks, skip_map, cache
         "skip_map": skip_map,
         "cache": cache,
         "_scope_inputs": inputs,
+        "_scope_state": _scope_get_state(node_id),
         "print": _capture_print,
     })
 
@@ -73,9 +94,20 @@ def _scope_exec(code, inputs, output_names, results, _callbacks, skip_map, cache
     _exec_globals.update(inputs)
 
     # Also create a locals dict with inputs + output vars initialized to None
-    _exec_locals = dict(inputs)
-    for name in output_names:
-        _exec_locals[name] = None
+    # When persistent_locals is True, reuse the cached locals so state survives
+    if persistent_locals and node_id and node_id in _scope_persist:
+        _exec_locals = _scope_persist[node_id]
+        # Update input values for the new tick
+        _exec_locals.update(inputs)
+        # Re-initialize output vars to None each tick
+        for name in output_names:
+            _exec_locals[name] = None
+    else:
+        _exec_locals = dict(inputs)
+        for name in output_names:
+            _exec_locals[name] = None
+        if persistent_locals and node_id:
+            _scope_persist[node_id] = _exec_locals
 
     # ─── Wrap _transform_exec to share scope variables with inner nodes ───
     # Inner transform nodes run in their own isolated namespace via _transform_exec.
