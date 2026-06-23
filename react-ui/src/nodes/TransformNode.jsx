@@ -38,7 +38,6 @@ export const executor = {
       code: data.code || "",
       asyncMode: data.asyncMode || false,
       includeInResults: data.includeInResults !== false,
-      persistentLocals: data.persistentLocals === true,
       showAllVars: data.showAllVars === true,
     };
   },
@@ -59,7 +58,6 @@ export const executor = {
       asyncMode: data.asyncMode || false,
       functionInputs: data.functionInputs || [],
       includeInResults: data.includeInResults !== false,
-      persistentLocals: data.persistentLocals === true,
       showAllVars: data.showAllVars === true,
     };
   },
@@ -80,7 +78,6 @@ export const executor = {
       asyncMode: config.asyncMode || false,
       functionInputs: config.functionInputs || [],
       includeInResults: config.includeInResults !== false,
-      persistentLocals: config.persistentLocals === true,
       showAllVars: config.showAllVars === true,
     };
   },
@@ -105,14 +102,7 @@ export const executor = {
 
 export default function TransformNode({ data, selected }) {
   const { label, description, executing, openLabelModal, openDescModal } = useNodeMeta(data);
-  const { includeInResults, persistentLocals, hideAllVars, openSettings } = useNodeSettings(data, [
-    {
-      id: "persistentLocals",
-      label: "Persistent Locals",
-      description: "Keep local variables alive across invocations (use _scope_state to persist data)",
-      value: data.persistentLocals === true,
-      onChange: (val) => data.onUpdate?.({ persistentLocals: val }),
-    },
+  const { includeInResults, hideAllVars, openSettings } = useNodeSettings(data, [
     {
       id: "showAllVars",
       label: "Show All Vars",

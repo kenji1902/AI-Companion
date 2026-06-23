@@ -135,12 +135,15 @@ def _scope_exec(code, inputs, output_names, results, _callbacks, skip_map, cache
 
         # Build locals dict with dynamic resolution for certain input names.
         # Put static inputs + output vars in the base locals dict.
+        # Also inject _scope_state into locals so it's always findable by
+        # exec() regardless of name resolution order quirks.
         _static_locals = {}
         for _k, _v in inputs.items():
             if _k not in _dynamic_names:
                 _static_locals[_k] = _v
         for name in output_names:
             _static_locals[name] = None
+        _static_locals["_scope_state"] = _scope_get_state(node_id)
         _exec_locals = _DynamicInputLocals(_static_locals, results, dynamic_inputs)
     else:
         _exec_globals = dict(_caller_globals)
@@ -157,7 +160,10 @@ def _scope_exec(code, inputs, output_names, results, _callbacks, skip_map, cache
         _exec_globals.update(inputs)
 
         # Also create a locals dict with inputs + output vars initialized to None
-        # When persistent_locals is True, reuse the cached locals so state survives
+        # Inject _scope_state into locals too so it's always findable by exec().
+        # Without this, edge cases with persistent_locals or name resolution
+        # order can cause NameError for _scope_state even though it's in globals.
+        _scope_state_val = _scope_get_state(node_id)
         if persistent_locals and node_id and node_id in _scope_persist:
             _exec_locals = _scope_persist[node_id]
             # Update input values for the new tick
@@ -165,10 +171,14 @@ def _scope_exec(code, inputs, output_names, results, _callbacks, skip_map, cache
             # Re-initialize output vars to None each tick
             for name in output_names:
                 _exec_locals[name] = None
+            # Ensure _scope_state is in persisted locals (it may not have been
+            # on first run since it was resolved from globals)
+            _exec_locals["_scope_state"] = _scope_state_val
         else:
             _exec_locals = dict(inputs)
             for name in output_names:
                 _exec_locals[name] = None
+            _exec_locals["_scope_state"] = _scope_state_val
             if persistent_locals and node_id:
                 _scope_persist[node_id] = _exec_locals
 
@@ -176,11 +186,15 @@ def _scope_exec(code, inputs, output_names, results, _callbacks, skip_map, cache
     # Inner transform nodes run in their own isolated namespace via _transform_exec.
     # This wrapper injects the current scope local variables as inputs so they
     # are accessible, and copies back any modified values after execution.
+    # Also injects _scope_state so inner nodes can access persistent scope state.
     _original_transform_exec = _exec_globals.get("_transform_exec")
     if _original_transform_exec is not None:
         def _scope_aware_transform_exec(code, _inputs, output_defs, _on_stdout=None):
             # Merge current scope locals into the inputs so inner code can see them
             merged = dict(_exec_locals)
+            # Ensure _scope_state is available to inner transform nodes
+            if "_scope_state" not in merged:
+                merged["_scope_state"] = _exec_locals.get("_scope_state", _exec_globals.get("_scope_state", {}))
             merged.update(_inputs if _inputs else {})
             # Wrap child's stdout callback so each live line also feeds the scope's
             # capture and scope's own stdout stream (for real-time + aggregated log)
