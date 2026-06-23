@@ -29,6 +29,7 @@ class LlmEmitter(BaseEmitter):
         ollama_model = config.get("ollamaModel", "mistral")
         deepseek_model = config.get("deepseekModel", "deepseek-chat")
         tool_configs = config.get("tools", {})
+        output_format = config.get("outputFormat", None)
         static_system_prompt = config.get("systemPrompt", "")
         static_user_message = config.get("userMessage", "")
         async_mode = config.get("asyncMode", False)
@@ -57,6 +58,7 @@ class LlmEmitter(BaseEmitter):
             "_static_system_prompt": static_system_prompt,
             "_static_user_message": static_user_message,
             "_tool_configs": tool_configs,
+            "_output_format": output_format,
         }
         for var_name, var_val in config_vars.items():
             stmts.append(
@@ -141,8 +143,12 @@ class LlmEmitter(BaseEmitter):
                             slice=ast.Constant("on_node_tts"),
                             ctx=ast.Load(),
                         ),
-                        args=[ast.Constant(node_id),
-                              ast.Name(id="token", ctx=ast.Load())],
+                        args=[
+                            ast.Constant(node_id),
+                            ast.Name(id="token", ctx=ast.Load()),
+                            ast.Constant(_voice_config.get("ttsModel", "")),
+                            ast.Constant(_voice_config.get("ttsVoice", "")),
+                        ],
                         keywords=[],
                     ),
                 ),
@@ -178,6 +184,7 @@ class LlmEmitter(BaseEmitter):
                                 ast.Name(id="_tool_configs", ctx=ast.Load()),
                                 ast.Name(id="_inputs", ctx=ast.Load()),
                                 _on_stdout_var,
+                                ast.Name(id="_output_format", ctx=ast.Load()),
                             ],
                             keywords=[],
                         ),
@@ -207,6 +214,7 @@ class LlmEmitter(BaseEmitter):
                                 ast.Name(id="_tool_configs", ctx=ast.Load()),
                                 ast.Name(id="_inputs", ctx=ast.Load()),
                                 _on_stdout_var,
+                                ast.Name(id="_output_format", ctx=ast.Load()),
                             ],
                             keywords=[],
                         ),
@@ -220,10 +228,19 @@ class LlmEmitter(BaseEmitter):
                     # Wrap the stream generator with TTS handler:
                     # _tts_stream_handler runs through the generator, dispatching
                     # tokens to _on_tts callback (frontend-side TTS) or HTTP POST.
-                    # Returns list of tokens for downstream consumption.
+                    # Returns (collected_tokens, final_output, final_error).
                     stmts.append(
                         ast.Assign(
-                            targets=[ast.Name(id="_llm_tts_tokens", ctx=ast.Store())],
+                            targets=[
+                                ast.Tuple(
+                                    elts=[
+                                        ast.Name(id="_llm_tts_tokens", ctx=ast.Store()),
+                                        ast.Name(id="_llm_output", ctx=ast.Store()),
+                                        ast.Name(id="_llm_error", ctx=ast.Store()),
+                                    ],
+                                    ctx=ast.Store(),
+                                )
+                            ],
                             value=ast.Call(
                                 func=ast.Name(id="_tts_stream_handler", ctx=ast.Load()),
                                 args=[
@@ -233,27 +250,6 @@ class LlmEmitter(BaseEmitter):
                                 ],
                                 keywords=[],
                             ),
-                        )
-                    )
-                    # Reconstruct the full output from collected tokens
-                    stmts.append(
-                        ast.Assign(
-                            targets=[ast.Name(id="_llm_output", ctx=ast.Store())],
-                            value=ast.Call(
-                                func=ast.Attribute(
-                                    value=ast.Constant(""),
-                                    attr="join",
-                                    ctx=ast.Load(),
-                                ),
-                                args=[ast.Name(id="_llm_tts_tokens", ctx=ast.Load())],
-                                keywords=[],
-                            ),
-                        )
-                    )
-                    stmts.append(
-                        ast.Assign(
-                            targets=[ast.Name(id="_llm_error", ctx=ast.Store())],
-                            value=ast.Constant(None),
                         )
                     )
                 else:
@@ -296,6 +292,7 @@ class LlmEmitter(BaseEmitter):
                             ast.Name(id="_static_user_message", ctx=ast.Load()),
                             ast.Name(id="_tool_configs", ctx=ast.Load()),
                             ast.Name(id="_inputs", ctx=ast.Load()),
+                            ast.Name(id="_output_format", ctx=ast.Load()),
                         ],
                         keywords=[],
                     ),
@@ -329,6 +326,7 @@ class LlmEmitter(BaseEmitter):
                             ast.Name(id="_static_user_message", ctx=ast.Load()),
                             ast.Name(id="_tool_configs", ctx=ast.Load()),
                             ast.Name(id="_inputs", ctx=ast.Load()),
+                            ast.Name(id="_output_format", ctx=ast.Load()),
                         ],
                         keywords=[],
                     ),

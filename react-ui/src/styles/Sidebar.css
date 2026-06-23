@@ -253,3 +253,8 @@
   color: #ffffff;
 }
 
+
+.node-icon.collector-icon {
+  background: var(--accent-pink);
+  color: #ffffff;
+}

@@ -1,13 +1,12 @@
 import React, { useState, useCallback, useRef, useMemo, useEffect } from "react";
 import ReactFlow, {
-  addEdge,
   Background,
-  Controls,
   MiniMap,
   useNodesState,
   useEdgesState,
   ReactFlowProvider,
 } from "reactflow";
+import FlowControls from "./components/FlowControls";
 import { createPortal } from "react-dom";
 import { Volume2 } from "lucide-react";
 import "reactflow/dist/style.css";
@@ -17,34 +16,32 @@ import "./styles/transformNode.css";
 import "./styles/dataVisualizer.css";
 import "./styles/terminal.css";
 import "./styles/nodeSettingsModal.css";
-import "./styles/flowsDashboard.css";
+import "./styles/flowDashboardPage.css";
 import Sidebar from "./components/Sidebar";
 import ModalEditor from "./components/ModalEditor";
 import NodeSettingsModal from "./components/NodeSettingsModal";
+
 import DataVisualizer from "./components/DataVisualizer";
 import TerminalPanel from "./components/TerminalPanel";
 import TerminalToggle from "./components/TerminalToggle";
-import FlowsDashboard from "./components/FlowsDashboard";
+import FlowDashboardPage from "./components/FlowDashboardPage";
 import { nodeTypes } from "./nodes";
 import { serializeFlow } from "./services/serializer";
 import { getEdgeStyle } from "./services/edgeStyles";
 import { useFlowPersistence } from "./hooks/useFlowPersistence";
 import { useFlowExecution } from "./hooks/useFlowExecution";
 import { useTtsServerAudio } from "./hooks/useTtsServerAudio";
-import { listFlows, saveFlow, deleteFlowById } from "./services/api";
 import { buildGraph, findAllReachableNodes, topologicalSortSet, getExecutionOrder } from "./services/graphUtils";
-
-/** Convert a flow name to a URL-safe slug */
-function nameToSlug(name) {
-  return name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    || "untitled";
-}
 
 function cssVar(name) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+function genId() {
+  // Generate a short unique ID like "a1b2c3d4" using crypto
+  const arr = new Uint8Array(4);
+  crypto.getRandomValues(arr);
+  return Array.from(arr, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 function Flow() {
@@ -52,11 +49,80 @@ function Flow() {
   const [edges, setEdges, onEdgesChange] = useEdgesState([]);
   const [selectedNode, setSelectedNode] = useState(null);
   const [modal, setModal] = useState(null);
+  const [tool, setTool] = useState("pointer"); // "pointer" or "hand"
+  const [spaceHeld, setSpaceHeld] = useState(false);
   const reactFlowInstance = useRef(null);
   const nodesRef = useRef(nodes);
   const edgesRef = useRef(edges);
   nodesRef.current = nodes;
   edgesRef.current = edges;
+
+  // Spacebar toggles hand tool while held
+  useEffect(() => {
+    const down = (e) => { if (e.code === "Space" && !e.repeat && !modal) { e.preventDefault(); setSpaceHeld(true); } };
+    const up = (e) => { if (e.code === "Space") { e.preventDefault(); setSpaceHeld(false); } };
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); };
+  }, [modal]);
+
+  // ─── Copy / Paste ───
+  const clipboardRef = useRef(null);
+
+  useEffect(() => {
+    const handler = (e) => {
+      if (modal) return;
+      const rf = reactFlowInstance.current;
+      if (!rf) return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key === "c") {
+        // Copy: save selected nodes + their internal edges
+        const selectedNodes = rf.getNodes().filter((n) => n.selected);
+        if (selectedNodes.length === 0) return;
+        const selectedIds = new Set(selectedNodes.map((n) => n.id));
+        const selectedEdges = rf.getEdges().filter((e) => selectedIds.has(e.source) && selectedIds.has(e.target));
+        clipboardRef.current = { nodes: selectedNodes, edges: selectedEdges };
+        e.preventDefault();
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key === "v") {
+        // Paste: clone clipboard nodes with offset + new IDs
+        if (!clipboardRef.current) return;
+        const { nodes: srcNodes, edges: srcEdges } = clipboardRef.current;
+        const offset = 40;
+        const idMap = {};
+        const newNodes = srcNodes.map((n) => {
+          // Generate a completely fresh unique ID — no trace of the original ID
+          const newId = `${n.type || "node"}-${genId()}`;
+          idMap[n.id] = newId;
+          return {
+            ...n,
+            id: newId,
+            position: { x: n.position.x + offset, y: n.position.y + offset },
+            selected: true,
+            data: { ...n.data },
+          };
+        });
+        // Deselect old nodes
+        setNodes((nds) =>
+          nds.map((n) => ({ ...n, selected: false })).concat(newNodes)
+        );
+        // Clone edges with mapped IDs
+        const newEdges = srcEdges.map((ed) => ({
+          ...ed,
+          id: `reactflow__edge-${idMap[ed.source] || ed.source}-${ed.sourceHandle || "output"}-${idMap[ed.target] || ed.target}-${ed.targetHandle || "input"}`,
+          source: idMap[ed.source] || ed.source,
+          target: idMap[ed.target] || ed.target,
+        }));
+        setEdges((eds) => [...eds, ...newEdges]);
+        e.preventDefault();
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [modal, setNodes, setEdges]);
+
+  const isPanMode = tool === "hand" || spaceHeld;
 
   // Determine flow ID from query param ?flow=xxx, default to "flow-main"
   function getInitialFlowId() {
@@ -67,13 +133,22 @@ function Flow() {
     return "flow-main";
   }
 
+  // Determine if we should show the full-page dashboard (?view=dashboard)
+  function getInitialView() {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      return params.get("view") === "dashboard";
+    }
+    return false;
+  }
+
   // --- Flows Dashboard state ---
-  const [showFlowsDashboard, setShowFlowsDashboard] = useState(false);
+  const [viewDashboard, setViewDashboard] = useState(getInitialView());
   const [currentFlowId, setCurrentFlowId] = useState(getInitialFlowId());
   const currentFlowIdRef = useRef(getInitialFlowId());
   currentFlowIdRef.current = currentFlowId;
 
-  // Sync the URL whenever currentFlowId changes
+  // Sync the URL whenever currentFlowId changes (preserve parent/nodeparent/scopemode)
   useEffect(() => {
     if (typeof window !== "undefined") {
       const url = new URL(window.location.href);
@@ -82,9 +157,34 @@ function Flow() {
       } else {
         url.searchParams.set("flow", currentFlowId);
       }
+      // Remove view param when navigating to a flow
+      url.searchParams.delete("view");
       window.history.replaceState({}, "", url.toString());
     }
   }, [currentFlowId]);
+
+  // Navigate to a flow from the dashboard
+  const handleNavigateToFlow = useCallback((flowId) => {
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (flowId === "flow-main") {
+        url.searchParams.delete("flow");
+      } else {
+        url.searchParams.set("flow", flowId);
+      }
+      url.searchParams.delete("view");
+      window.location.href = url.toString();
+    }
+  }, []);
+
+  // Close dashboard and go back to the flow editor
+  const handleCloseDashboard = useCallback(() => {
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("view");
+      window.location.href = url.toString();
+    }
+  }, []);
 
   // --- Persistence (save/load/WS sync) ---
   const { loaded, flowName, setFlowName, saveStatus, saveImmediately, triggerSave, showDashboardOnLoad } =
@@ -92,45 +192,67 @@ function Flow() {
 
   // Show the dashboard on load if the ?flow=xxx didn't exist in DB
   useEffect(() => {
-    if (loaded && showDashboardOnLoad) {
-      setShowFlowsDashboard(true);
+    if (loaded && showDashboardOnLoad && !viewDashboard) {
+      // Navigate to the dashboard page instead of showing a popup
+      if (typeof window !== "undefined") {
+        const url = new URL(window.location.href);
+        url.searchParams.set("view", "dashboard");
+        window.location.href = url.toString();
+      }
     }
-  }, [loaded, showDashboardOnLoad]);
+  }, [loaded, showDashboardOnLoad, viewDashboard]);
+
+  // Handle assignFlow result from ScopeNode's dashboard selection
+  // ?assignFlow=flowId&assignFlowName=name&returnNode=nodeId
+  useEffect(() => {
+    if (!loaded || viewDashboard) return;
+    if (typeof window === "undefined") return;
+
+    const params = new URLSearchParams(window.location.search);
+    const assignFlow = params.get("assignFlow");
+    const assignFlowName = params.get("assignFlowName");
+    const returnNode = params.get("returnNode");
+
+    if (!assignFlow || !returnNode) return;
+
+    // Update the scope node with the selected flow
+    setNodes((nds) =>
+      nds.map((n) => {
+        if (n.id === returnNode) {
+          return {
+            ...n,
+            data: {
+              ...n.data,
+              scopeFlowId: assignFlow,
+              scopeFlowName: assignFlowName || assignFlow,
+            },
+          };
+        }
+        return n;
+      })
+    );
+
+    // Clean up the URL params to avoid re-applying on re-render
+    const url = new URL(window.location.href);
+    url.searchParams.delete("assignFlow");
+    url.searchParams.delete("assignFlowName");
+    url.searchParams.delete("returnNode");
+    window.history.replaceState({}, "", url.toString());
+
+    // Use triggerSave (debounced) instead of saveImmediately —
+    // gives React time to re-render so nodesRef.current is up to date
+    triggerSave();
+  }, [loaded, viewDashboard, setNodes, triggerSave]);
 
   // When the flow name changes, derive a new ID from it (name = identity)
   // Check uniqueness in the DB, warn the user if it's taken.
   const [nameError, setNameError] = useState(null);
   const handleSetFlowName = useCallback(async (newName) => {
     if (!newName || !newName.trim()) return;
-    const slug = nameToSlug(newName);
-    if (slug === currentFlowId) {
-      setFlowName(newName);
-      setTimeout(saveImmediately, 0);
-      setNameError(null);
-      return;
-    }
-    try {
-      const flows = await listFlows();
-      const isTaken = (flows || []).some((f) => f.id === slug);
-      if (isTaken) {
-        setNameError(`A flow named "${newName}" already exists`);
-        return;
-      }
-      setNameError(null);
-      // Migrate: save under new ID, delete old
-      setFlowName(newName);
-      const flow = serializeFlow(nodesRef.current, edgesRef.current, slug);
-      flow.name = newName;
-      await saveFlow(flow);
-      try { await deleteFlowById(currentFlowId); } catch { }
-      setCurrentFlowId(slug);
-    } catch {
-      // Fallback: just save with slugified name without migration
-      setFlowName(newName);
-      setTimeout(saveImmediately, 0);
-      setNameError(null);
-    }
-  }, [setFlowName, currentFlowId, saveImmediately]);
+    setNameError(null);
+    setFlowName(newName);
+    setTimeout(saveImmediately, 0);
+  }, [setFlowName, saveImmediately]);
 
   // Handle loading a flow from the dashboard
   const handleLoadFlow = useCallback(
@@ -186,7 +308,27 @@ function Flow() {
         return;
       }
 
-      setEdges((eds) => addEdge({ ...params, style: getEdgeStyle(src), animated: true }, eds));
+      // Build edge directly instead of using addEdge() to bypass
+      // React Flow's internal handle validation (error #008).
+      // addEdge() checks if source/target handles exist in its internal
+      // registry, which can fail after variable renames before React
+      // has flushed all pending effects.
+      const edgeId = `reactflow__edge-${params.source}${params.sourceHandle || "output"}-${params.target}${params.targetHandle || "input"}`;
+      const newEdge = {
+        id: edgeId,
+        source: params.source,
+        sourceHandle: params.sourceHandle,
+        target: params.target,
+        targetHandle: params.targetHandle,
+        style: getEdgeStyle(src),
+        animated: true,
+      };
+
+      setEdges((eds) => {
+        // Check if this edge already exists to avoid duplicates
+        if (eds.find((e) => e.id === edgeId)) return eds;
+        return [...eds, newEdge];
+      });
       setTimeout(saveImmediately, 0);
     },
     [setEdges, saveImmediately]
@@ -230,10 +372,17 @@ function Flow() {
             outputs: [{ name: "result" }],
             code: `# Merge results from all parallel branches.\n# Each branch's output is available as a variable.\nresult = {\n    "branch_1": branch_output_1,\n}\n`,
           };
+        } else if (type === "scopeNode") {
+          defaultData = {
+            ...defaultData,
+            variables: [{ name: "input1", value: "" }],
+            outputs: [{ name: "result" }],
+            code: `# {{Node_Blocks}} will be replaced with the inner subgraph's code.\n# Input variables are available directly.\n# Assign to output variables to send downstream.\n\nfor item in input1:\n    {{Node_Blocks}}`,
+          };
         }
 
         return nds.concat({
-          id: `${type}-${Date.now()}`,
+          id: `${type}-${genId()}`,
           type,
           position: pos,
           data: defaultData,
@@ -245,6 +394,15 @@ function Flow() {
   );
 
   const onNodeClick = useCallback((_, n) => setSelectedNode(n), []);
+
+  // When nodes are deleted (Delete/Backspace key), also remove their edges
+  const onNodesDelete = useCallback(
+    (deleted) => {
+      const deletedIds = new Set(deleted.map((n) => n.id));
+      setEdges((eds) => eds.filter((e) => !deletedIds.has(e.source) && !deletedIds.has(e.target)));
+    },
+    [setEdges]
+  );
   const onPaneClick = useCallback(() => setSelectedNode(null), []);
 
   const handleNodesChange = useCallback(
@@ -286,6 +444,7 @@ function Flow() {
           updateNodeData(n.id, updatedData);
           triggerSave();
         },
+        flowId: currentFlowId,
         openModal: (m) => setModal(m),
         onPlay: handlePlay,
         running: isExecuting,
@@ -342,6 +501,16 @@ function Flow() {
     reactFlowInstance.current = rfi;
   }, []);
 
+  // ─── Full-page Dashboard ───
+  if (viewDashboard) {
+    return (
+      <FlowDashboardPage
+        onNavigateToFlow={handleNavigateToFlow}
+        onClose={handleCloseDashboard}
+      />
+    );
+  }
+
   if (!loaded) {
     return (
       <div className="app">
@@ -370,7 +539,6 @@ function Flow() {
           if (terminal) handlePlay(terminal, true);
         }}
         isExecuting={isExecuting}
-        onOpenFlowsDashboard={() => setShowFlowsDashboard(true)}
       />
       <div className={`flow-area ${isExecuting ? "flow-executing" : ""}`}>
         {ttsPlaying && (
@@ -388,6 +556,7 @@ function Flow() {
           onDrop={onDrop}
           onDragOver={onDragOver}
           onNodeClick={onNodeClick}
+          onNodesDelete={onNodesDelete}
           onPaneClick={onPaneClick}
           onInit={onInit}
           nodeTypes={nodeTypes}
@@ -396,12 +565,13 @@ function Flow() {
           fitViewOptions={{ minZoom: 0.1, maxZoom: 4 }}
           minZoom={0.05}
           maxZoom={2}
-          panOnDrag={!modal}
+          panOnDrag={isPanMode}
           zoomOnScroll={!modal}
           panOnScroll={false}
-          selectionOnDrag={false}
+          selectionOnDrag={!isPanMode}
+          nodesDraggable={!isPanMode}
         >
-          <Controls />
+          <FlowControls tool={tool} setTool={setTool} />
           <MiniMap />
           <Background variant="dots" gap={24} size={3} color={cssVar("--dot-color")} />
         </ReactFlow>
@@ -461,14 +631,6 @@ function Flow() {
           document.body
         )}
 
-      <FlowsDashboard
-        show={showFlowsDashboard}
-        onClose={() => setShowFlowsDashboard(false)}
-        onLoadFlow={handleLoadFlow}
-        nodesRef={nodesRef}
-        edgesRef={edgesRef}
-        currentFlowId={currentFlowId}
-      />
     </div>
   );
 }

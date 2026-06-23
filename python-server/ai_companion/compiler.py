@@ -342,6 +342,238 @@ class PipelineCompiler:
 
         parent_order = [nid for nid in all_order if nid not in branch_nodes_set]
 
+        # --- CollectorNode + InputNode detection ---
+        # When a collectorNode exists in the graph, the InputNode emits source threads
+        # and preprocessing nodes between InputNode and CollectorNode run inside those threads.
+        # The CollectorNode itself generates module-level shared-dict infrastructure.
+        collector_node_id = None
+        input_node_id = None
+        preprocessing_node_ids = set()
+        collector_config = {}
+        has_collector = False
+        
+        for nid, entry in node_map.items():
+            if entry["node"].get("type") == "collectorNode":
+                has_collector = True
+                collector_node_id = nid
+                collector_config = entry["node"].get("config", {})
+                break
+        
+        if has_collector and collector_node_id:
+            # Find the InputNode — it's upstream of the collectorNode somewhere
+            # Walk backwards from collectorNode to find the inputNode
+            visited = set()
+            queue = deque([collector_node_id])
+            while queue:
+                current = queue.popleft()
+                if current in visited:
+                    continue
+                visited.add(current)
+                entry = node_map.get(current)
+                if not entry:
+                    continue
+                if entry["node"].get("type") == "inputNode" and current not in function_only_nodes:
+                    input_node_id = current
+                    break
+                for edge in entry["upstream_edges"]:
+                    src = edge["source"]
+                    if src not in visited:
+                        queue.append(src)
+            
+            if input_node_id:
+                # Find all preprocessing nodes between InputNode and CollectorNode
+                # These are nodes reachable from InputNode that eventually reach CollectorNode,
+                # excluding fn-only nodes and the InputNode/CollectorNode themselves.
+                downstream_of_input = find_downstream_nodes(input_node_id, node_map)
+                
+                # Nodes that are upstream of collector (or collector itself)
+                upstream_of_collector = set()
+                q = deque([collector_node_id])
+                while q:
+                    current = q.popleft()
+                    if current in upstream_of_collector:
+                        continue
+                    upstream_of_collector.add(current)
+                    entry = node_map.get(current)
+                    if entry:
+                        for edge in entry["upstream_edges"]:
+                            if edge["source"] not in upstream_of_collector:
+                                q.append(edge["source"])
+                
+                # Preprocessing nodes = downstream of input ∩ upstream of collector
+                # minus inputNode and collectorNode themselves
+                preprocessing_node_ids = (downstream_of_input & upstream_of_collector) - {input_node_id, collector_node_id}
+                # Remove fn-only nodes from preprocessing (they're handled inline)
+                preprocessing_node_ids -= function_only_nodes
+                
+                # Determine source branches: group preprocessing nodes by which
+                # output handle they connect from on the InputNode
+                input_entry = node_map.get(input_node_id)
+                source_keys = set()
+                source_nodes = {}  # source_key -> list of preprocessing node IDs
+                if input_entry:
+                    for edge in input_entry["downstream_edges"]:
+                        source_handle = edge.get("sourceHandle", "output")
+                        target_id = edge["target"]
+                        if target_id in preprocessing_node_ids or target_id == collector_node_id:
+                            # Determine the source key (maps to collector input handle name)
+                            # The source handle tells us which output of InputNode this is
+                            source_key = source_handle.replace("output", "source").replace("-", "_") if source_handle != "output" else f"source_{len(source_keys)}"
+                            if source_key not in source_nodes:
+                                source_nodes[source_key] = set()
+                                source_keys.add(source_key)
+                            # Walk downstream from InputNode along this branch to find all preprocessing nodes
+                            branch_queue = deque([target_id])
+                            branch_visited = set()
+                            while branch_queue:
+                                bnid = branch_queue.popleft()
+                                if bnid in branch_visited:
+                                    continue
+                                branch_visited.add(bnid)
+                                if bnid in preprocessing_node_ids:
+                                    source_nodes[source_key].add(bnid)
+                                if bnid == collector_node_id:
+                                    continue
+                                bentry = node_map.get(bnid)
+                                if bentry:
+                                    for bedge in bentry["downstream_edges"]:
+                                        btgt = bedge["target"]
+                                        if btgt in preprocessing_node_ids or btgt == collector_node_id:
+                                            branch_queue.append(btgt)
+                
+                # Compile preprocessing code for each source branch as a string
+                preprocessing_codes = {}
+                for source_key, preproc_ids in source_nodes.items():
+                    if not preproc_ids:
+                        continue
+                    # Topological sort of these nodes
+                    preproc_order = topological_sort_of_set(list(preproc_ids), node_map)
+                    code_lines = []
+                    for pnid in preproc_order:
+                        pentry = node_map.get(pnid)
+                        if not pentry:
+                            continue
+                        pnode = pentry["node"]
+                        ptype = pnode.get("type")
+                        pconfig = pnode.get("config", {})
+                        pschemas = input_schemas.get(pnid, [])
+                        pemitter = get_emitter(ptype)
+                        if not pemitter:
+                            continue
+                        
+                        # Emit the node using wrap_node_execution with skip_cache=True
+                        pfn_handles = function_handle_map.get(pnid, [])
+                        pvoice_cfg = voice_config_map.get(pnid)
+                        
+                        if pfn_handles:
+                            pstmts = wrap_node_execution(
+                                pnid, ptype, pnode, regular_schemas.get(pnid, []),
+                                pconfig, pemitter,
+                                function_handles=pfn_handles,
+                                node_map=node_map,
+                                fn_schemas_map=regular_schemas,
+                                async_output_map=async_output_map,
+                                function_handle_map=function_handle_map,
+                                voice_config=pvoice_cfg,
+                                skip_cache=True,
+                            )
+                        elif pvoice_cfg:
+                            pstmts = wrap_node_execution(
+                                pnid, ptype, pnode, pschemas, pconfig, pemitter,
+                                voice_config=pvoice_cfg,
+                                skip_cache=True,
+                            )
+                        else:
+                            pstmts = wrap_node_execution(
+                                pnid, ptype, pnode, pschemas, pconfig, pemitter,
+                                node_map=node_map,
+                                skip_cache=True,
+                            )
+                        
+                        for stmt in pstmts:
+                            ast.fix_missing_locations(stmt)
+                            code_str = ast.unparse(stmt)
+                            if code_str:
+                                code_lines.append(code_str)
+                    
+                    if code_lines:
+                        preprocessing_codes[source_key] = "\n".join(code_lines)
+                
+                # Determine the push value expression for each source branch.
+                # When preprocessing nodes exist, push the last preprocessing node's
+                # output (connected to collector) instead of raw _source_data.
+                preprocessing_push_exprs = {}
+                for source_key, preproc_ids in source_nodes.items():
+                    if not preproc_ids:
+                        continue
+                    preproc_order = topological_sort_of_set(list(preproc_ids), node_map)
+                    last_preproc_id = preproc_order[-1] if preproc_order else None
+                    if last_preproc_id:
+                        # Find which output handle of this node connects to the collector
+                        last_entry = node_map.get(last_preproc_id)
+                        push_expr = None
+                        if last_entry:
+                            for edge in last_entry["downstream_edges"]:
+                                if edge["target"] == collector_node_id:
+                                    out_handle = edge.get("sourceHandle", "output")
+                                    # Build: results['lastNodeId']['outputs']['outHandle']
+                                    push_expr = f"results['{last_preproc_id}']['outputs'].get('{out_handle}')"
+                                    break
+                        if push_expr:
+                            preprocessing_push_exprs[source_key] = push_expr
+                
+                # Inject preprocessing codes and source config into InputNode config
+                input_node_entry = node_map.get(input_node_id)
+                if input_node_entry:
+                    input_node = input_node_entry["node"]
+                    input_config = input_node.get("config", {})
+                    # Sources are already in config from serialized flow (frontend's serializeConfig)
+                    # Just ensure each source has a valid key
+                    existing_sources = input_config.get("sources", [])
+                    if existing_sources:
+                        for i, src in enumerate(existing_sources):
+                            src_key = src.get("key", f"source_{i}")
+                            src["key"] = src_key
+                    else:
+                        input_config["sources"] = []
+                        input_config["sources"] = existing_sources
+                    
+                    input_config["_preprocessing_codes"] = preprocessing_codes
+                    input_config["_preprocessing_push_exprs"] = preprocessing_push_exprs
+                    input_config["_collector_node_id"] = collector_node_id
+                    raw_interval = collector_config.get("tickInterval", 0.5)
+                    # Frontend sends milliseconds, time.sleep() expects seconds
+                    if isinstance(raw_interval, (int, float)) and raw_interval > 10:
+                        raw_interval = raw_interval / 1000.0
+                    input_config["_collector_tick_interval"] = raw_interval
+                    input_config["_collector_auto_run"] = collector_config.get("autoRun", True)
+                
+                # Remove collectorNode and preprocessing nodes from parent_order
+                nodes_to_remove = {collector_node_id} | preprocessing_node_ids
+                parent_order = [nid for nid in parent_order if nid not in nodes_to_remove]
+                
+                # Downstream nodes (reachable from collector) should re-execute on every tick.
+                # Pass their IDs so the collector worker clears them from results before
+                # each compiled_flow call, forcing fresh execution.
+                # NOTE: Scope nodes are EXCLUDED from clear_ids because they use
+                # dynamic_inputs to re-read data from results on each loop iteration
+                # and their while True loop means they should not be re-executed.
+                collector_downstream_set = find_downstream_nodes(collector_node_id, node_map)
+                collector_downstream_ids = []
+                for nid in parent_order:
+                    if nid not in collector_downstream_set:
+                        continue
+                    entry = node_map.get(nid)
+                    if entry and entry["node"].get("type") == "scopeNode":
+                        continue  # scope nodes re-read via dynamic_inputs
+                    collector_downstream_ids.append(nid)
+                input_config["_collector_downstream_ids"] = collector_downstream_ids
+                
+                # Ensure threading import is present
+                if not splitter_nodes:
+                    # We need threading now even without splitters
+                    pass  # Will add import below
+
         # Build the AST module
         module = ast.Module(body=[], type_ignores=[])
 
@@ -353,14 +585,35 @@ class PipelineCompiler:
 
         # Module-level imports
         module.body.append(ast.Import(names=[ast.alias(name="json", asname=None)]))
-        if splitter_nodes:
+        if splitter_nodes or has_collector:
             module.body.append(ast.Import(names=[ast.alias(name="threading", asname=None)]))
+        if has_collector:
+            module.body.append(ast.Import(names=[ast.alias(name="time", asname=None)]))
 
         # --- Preamble: helper functions ---
         # We add these as raw source via exec() compilation trick.
         # Actually, the cleanest approach: parse the helper source strings
         # into AST and add them to the module.
         self._add_helper_functions(module)
+
+        # --- CollectorNode module-level setup ---
+        # Emit shared dict, push functions, and collector start function at module level
+        if has_collector and collector_node_id:
+            collector_node_entry = node_map.get(collector_node_id)
+            if collector_node_entry:
+                collector_node = collector_node_entry["node"]
+                collector_emitter = get_emitter("collectorNode")
+                if collector_emitter:
+                    collector_schemas = input_schemas.get(collector_node_id, [])
+                    collector_cfg = collector_node.get("config", {})
+                    collector_stmts = collector_emitter.emit(
+                        collector_node_id, collector_node,
+                        collector_schemas, collector_cfg,
+                        node_map=node_map,
+                    )
+                    for stmt in collector_stmts:
+                        ast.fix_missing_locations(stmt)
+                        module.body.append(stmt)
 
         # --- Build the main compiled_flow function ---
         main_func_stmts = []
@@ -524,6 +777,83 @@ class PipelineCompiler:
                 node_stmts = self._build_splitter_body(
                     nid, entry, node, input_schemas, node_map, splitter_nodes
                 )
+            elif ntype == "scopeNode":
+                # ScopeNode: collect inner nodes from config.innerFlow, emit their code
+                inner_nodes, internal_edges = self._collect_scope_inner_nodes(nid, node, config)
+                # Get scope input variable names to bridge to inner nodes
+                scope_input_names = list(config.get("inputs", {}).keys()) if isinstance(config.get("inputs"), dict) else []
+                inner_code = self._emit_scope_inner_code(
+                    nid, inner_nodes, internal_edges,
+                    node_map, input_schemas, function_handle_map,
+                    regular_schemas, async_output_map, voice_config_map,
+                    scope_input_names=scope_input_names,
+                )
+                # Inject inner code into config for the ScopeEmitter to use
+                scope_config = dict(config)
+                scope_config["_inner_code"] = inner_code
+
+                # Inject dynamic_inputs so scope inputs from the collector
+                # re-read from results on every variable access instead of
+                # being frozen at scope start. This is needed for BOTH
+                # autoRun=True (where compiled_flow runs in its own thread
+                # so the collector keeps ticking) and autoRun=False (where
+                # the scope blocks compiled_flow).
+                if has_collector and collector_node_id:
+                    _upstream_dynamic = {}
+                    for _src_id, _src_key, _tgt_key, _is_fb in schemas:
+                        if _src_id == collector_node_id:
+                            _upstream_dynamic[_tgt_key] = (_src_id, _src_key)
+                    if _upstream_dynamic:
+                        scope_config["_dynamic_inputs"] = _upstream_dynamic
+
+                # Wrap with skip check like other nodes
+                skip_body = [
+                    ast.Assign(
+                        targets=[
+                            ast.Subscript(
+                                value=ast.Name(id="results", ctx=ast.Store()),
+                                slice=ast.Constant(nid),
+                                ctx=ast.Store(),
+                            )
+                        ],
+                        value=ast.Dict(
+                            keys=[
+                                ast.Constant("node_id"), ast.Constant("node_type"),
+                                ast.Constant("node_label"), ast.Constant("outputs"),
+                                ast.Constant("execution_log"), ast.Constant("error"),
+                                ast.Constant("_skipped"),
+                            ],
+                            values=[
+                                ast.Constant(nid), ast.Constant(ntype),
+                                ast.Constant(node_label),
+                                ast.Dict(keys=[], values=[]),
+                                ast.Dict(keys=[], values=[]),
+                                ast.Constant(None), ast.Constant(True),
+                            ],
+                        ),
+                    ),
+                ]
+
+                emitter = get_emitter(ntype)
+                exec_stmts = wrap_node_execution(
+                    nid, ntype, node, schemas, scope_config, emitter,
+                    node_map=node_map,
+                )
+                node_stmts = [
+                    ast.If(
+                        test=ast.Call(
+                            func=ast.Attribute(
+                                value=ast.Name(id="skip_map", ctx=ast.Load()),
+                                attr="get",
+                                ctx=ast.Load(),
+                            ),
+                            args=[ast.Constant(nid)],
+                            keywords=[],
+                        ),
+                        body=skip_body,
+                        orelse=exec_stmts,
+                    )
+                ]
             else:
                 # Add skip check (no return/continue - just skip the execution block)
                 skip_body = [
@@ -576,8 +906,11 @@ class PipelineCompiler:
                         voice_config=voice_cfg,
                     )
                 else:
+                    # Always pass node_map so emitters can access graph info
+                    # (needed by TransformEmitter for skip_if_none/decider checks)
                     exec_stmts = wrap_node_execution(
-                        nid, ntype, node, schemas, config, emitter
+                        nid, ntype, node, schemas, config, emitter,
+                        node_map=node_map,
                     )
                 # Combine: if skip_map.get(id): skip else: exec...
                 node_stmts = [
@@ -598,7 +931,7 @@ class PipelineCompiler:
 
             main_func_stmts.extend(node_stmts)
 
-                                # Build branch runner functions (added to module, not inside compiled_flow)
+        # Build branch runner functions (added to module, not inside compiled_flow)
         self._add_branch_functions(
             module, splitter_nodes, node_map, input_schemas,
             function_handle_map, regular_schemas, async_output_map,
@@ -714,6 +1047,8 @@ class PipelineCompiler:
             "transform_helper.py",
             "llm_helper.py",
             "join_helper.py",
+            "scope_helper.py",
+            "collector_helper.py",
         ]
         for filename in helper_files:
             filepath = os.path.join(_HELPERS_DIR, filename)
@@ -792,6 +1127,170 @@ class PipelineCompiler:
             )
 
         return stmts
+
+    def _collect_scope_inner_nodes(self, scope_id, node, scope_config):
+        """Collect inner nodes of a ScopeNode from the scope flow document.
+
+        The scope's inner flow is stored as a separate flow document whose ID
+        is saved in config.scopeFlowId (e.g. "scope-flow-main-scopeNode-xxx").
+        The user edits this flow document in a separate browser tab via ?flow=... query param.
+
+        Returns a list of inner node dicts and scope-internal edges.
+        """
+        scope_flow_id = scope_config.get("scopeFlowId", "")
+        if not scope_flow_id:
+            return [], []
+
+        # Load the scope flow document from the database
+        from .flow_store import load_flow
+        scope_flow = load_flow(scope_flow_id)
+        if not scope_flow:
+            return [], []
+
+        inner_nodes = scope_flow.get("nodes", []) if isinstance(scope_flow, dict) else []
+        inner_edges = scope_flow.get("edges", []) if isinstance(scope_flow, dict) else []
+
+        # Filter edges to only scope-internal edges
+        inner_node_ids = {n["id"] for n in inner_nodes}
+        internal_edges = [
+            e for e in inner_edges
+            if e.get("source") in inner_node_ids and e.get("target") in inner_node_ids
+        ]
+
+        return inner_nodes, internal_edges
+
+    def _emit_scope_inner_code(self, scope_id, inner_nodes, internal_edges,
+                                node_map, input_schemas, function_handle_map,
+                                regular_schemas, async_output_map,
+                                voice_config_map, scope_input_names=None):
+        """Emit the inner nodes of a scope as a string of Python code.
+
+        Each inner node is emitted using its own emitter, with its inputs
+        resolved from other inner nodes' results. The emitted code is
+        unparsed to a string and concatenated.
+
+        Before inner nodes, injects a setup block that bridges scope input
+        variables into the results dict so inner nodes can access them.
+
+        Args:
+            scope_input_names: list of scope input variable names to bridge
+
+        Returns a string of Python code that gets substituted into {{Node_Blocks}}.
+        """
+        if not inner_nodes:
+            return ""
+
+        # Build setup block: inject scope inputs into results dict so inner nodes
+        # can reference them as if they came from upstream nodes.
+        # The pattern: results["__scope_in__<name>"] = {"outputs": {"output": <value>}}
+        # Inner nodes can then wire their input handles to __scope_in__<name>.
+        setup_lines = []
+        if scope_input_names:
+            setup_lines.append("# Auto: scope inputs available to inner nodes")
+            for inp_name in scope_input_names:
+                safe_name = inp_name.replace("-", "_").replace(" ", "_")
+                setup_lines.append(
+                    f'results["__scope_in__{safe_name}"] = {{"outputs": {{"output": _scope_inputs.get("{inp_name}")}}}}'
+                )
+            setup_lines.append("")
+
+        # Build scoped node_map from inner nodes + internal edges
+        scoped_node_map = build_node_map(inner_nodes)
+        # Wire internal edges
+        for edge in internal_edges:
+            src = edge["source"]
+            tgt = edge["target"]
+            if src in scoped_node_map:
+                scoped_node_map[src]["downstream_edges"].append(edge)
+            if tgt in scoped_node_map:
+                scoped_node_map[tgt]["upstream_edges"].append(edge)
+
+        # Build input schemas for inner nodes
+        scoped_input_schemas = build_input_schemas(scoped_node_map)
+
+        # Build voice config map for inner nodes (voice nodes connected via voice-config)
+        scoped_voice_config_map = {}
+        for inner_nid, entry in scoped_node_map.items():
+            for edge in entry["upstream_edges"]:
+                target_handle = edge.get("targetHandle", "")
+                if target_handle == VOICE_CONFIG_HANDLE:
+                    source_id = edge["source"]
+                    source_entry = scoped_node_map.get(source_id, {})
+                    source_node = source_entry.get("node", {})
+                    source_config = source_node.get("config", {})
+                    scoped_voice_config_map[inner_nid] = {
+                        "ttsUrl": source_config.get("ttsUrl", ""),
+                        "ttsApiKey": source_config.get("ttsApiKey", ""),
+                        "ttsModel": source_config.get("ttsModel", "suno/bark"),
+                        "ttsVoice": source_config.get("ttsVoice", "default"),
+                    }
+                    break
+
+        # Find the start node(s) — nodes with no upstream edges within the scope
+        start_nodes = []
+        for nid, entry in scoped_node_map.items():
+            if not entry["upstream_edges"]:
+                start_nodes.append(nid)
+
+        # Topological sort of inner nodes
+        all_inner_ids = list(scoped_node_map.keys())
+        inner_order = topological_sort_of_set(all_inner_ids, scoped_node_map)
+
+        # Emit each inner node and collect the code as strings
+        emitted_lines = []
+        for nid in inner_order:
+            entry = scoped_node_map.get(nid)
+            if not entry:
+                continue
+            node = entry["node"]
+            ntype = node.get("type")
+            config = node.get("config", {})
+            schemas = scoped_input_schemas.get(nid, [])
+
+            emitter = get_emitter(ntype)
+            if not emitter:
+                continue
+
+            fn_handles = function_handle_map.get(nid, [])
+            voice_cfg = scoped_voice_config_map.get(nid) or voice_config_map.get(nid)
+
+            # Use the same wrapping logic as the main compile loop,
+            # but skip the cache check so inner nodes re-execute each loop iteration
+            if fn_handles:
+                exec_stmts = wrap_node_execution(
+                    nid, ntype, node, regular_schemas.get(nid, []),
+                    config, emitter,
+                    function_handles=fn_handles,
+                    node_map=node_map,
+                    fn_schemas_map=regular_schemas,
+                    async_output_map=async_output_map,
+                    function_handle_map=function_handle_map,
+                    voice_config=voice_cfg,
+                    skip_cache=True,
+                )
+            elif voice_cfg:
+                exec_stmts = wrap_node_execution(
+                    nid, ntype, node, schemas, config, emitter,
+                    voice_config=voice_cfg,
+                    skip_cache=True,
+                )
+            else:
+                exec_stmts = wrap_node_execution(
+                    nid, ntype, node, schemas, config, emitter,
+                    node_map=node_map,
+                    skip_cache=True,
+                )
+
+            # Convert AST statements to string
+            for stmt in exec_stmts:
+                ast.fix_missing_locations(stmt)
+                code_str = ast.unparse(stmt)
+                if code_str:
+                    emitted_lines.append(code_str)
+
+        # Prepend setup lines (scope input bridge) before inner node code
+        full_lines = setup_lines + emitted_lines
+        return "\n".join(full_lines)
 
     def _build_splitter_body(self, nid, entry, node, input_schemas, node_map, splitter_nodes,
                             thread_tracker_name="_all_branch_threads"):

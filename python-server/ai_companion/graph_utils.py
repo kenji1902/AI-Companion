@@ -6,6 +6,27 @@ Separate from graph_resolver.py to keep concerns clean:
 - graph_utils.py: reachability analysis (find all nodes that should run from a start point)
 """
 
+def build_node_map(nodes):
+    """Build a dict mapping node_id -> {node, upstream_edges, downstream_edges}."""
+    node_map = {}
+    for node in nodes:
+        node_map[node["id"]] = {
+            "node": node,
+            "upstream_edges": [],
+            "downstream_edges": [],
+        }
+    return node_map
+
+
+def wire_edges(node_map, edges):
+    """Populate upstream/downstream edges for each node."""
+    for edge in edges:
+        src = edge["source"]
+        tgt = edge["target"]
+        if src in node_map:
+            node_map[src]["downstream_edges"].append(edge)
+        if tgt in node_map:
+            node_map[tgt]["upstream_edges"].append(edge)
 
 def find_upstream_nodes(start_node_id, node_map):
     """

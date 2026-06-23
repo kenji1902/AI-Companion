@@ -29,7 +29,7 @@ export const executor = {
 
     const outputMap = {};
     for (const o of outputs) {
-      outputMap[o.name] = { type: "any" };
+      outputMap[o.name] = { type: "any", skip_if_none: o.skip_if_none === true };
     }
 
     return {
@@ -38,6 +38,7 @@ export const executor = {
       code: data.code || "",
       asyncMode: data.asyncMode || false,
       includeInResults: data.includeInResults !== false,
+      showAllVars: data.showAllVars === true,
     };
   },
   serializeConfig(node) {
@@ -50,13 +51,14 @@ export const executor = {
         }, {}),
       },
       outputs: (data.outputs || []).reduce((acc, v) => {
-        acc[v.name] = { type: "any" };
+        acc[v.name] = { type: "any", skip_if_none: v.skip_if_none === true };
         return acc;
       }, {}),
       code: data.code || "",
       asyncMode: data.asyncMode || false,
       functionInputs: data.functionInputs || [],
       includeInResults: data.includeInResults !== false,
+      showAllVars: data.showAllVars === true,
     };
   },
   deserializeConfig(config) {
@@ -68,11 +70,15 @@ export const executor = {
         name,
         value: def?.default || "",
       })),
-      outputs: Object.keys(outputs).map((name) => ({ name })),
+      outputs: Object.keys(outputs).map((name) => ({
+        name,
+        skip_if_none: outputs[name]?.skip_if_none === true,
+      })),
       code: config.code || "",
       asyncMode: config.asyncMode || false,
       functionInputs: config.functionInputs || [],
       includeInResults: config.includeInResults !== false,
+      showAllVars: config.showAllVars === true,
     };
   },
   execute(nodeId, nodeType, nodeLabel, inputs, config, onStdout) {
@@ -96,7 +102,15 @@ export const executor = {
 
 export default function TransformNode({ data, selected }) {
   const { label, description, executing, openLabelModal, openDescModal } = useNodeMeta(data);
-  const { includeInResults, openSettings } = useNodeSettings(data);
+  const { includeInResults, hideAllVars, openSettings } = useNodeSettings(data, [
+    {
+      id: "showAllVars",
+      label: "Show All Vars",
+      description: "Show _all_vars output in execution results (hidden by default)",
+      value: data.showAllVars === true,
+      onChange: (val) => data.onUpdate?.({ showAllVars: val }),
+    },
+  ]);
   const inputs = useVariableInputs(data);
   const fnInputs = useFunctionInputs(data);
   const outputs = useDynamicOutputs(data);

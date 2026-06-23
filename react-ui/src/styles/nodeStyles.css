@@ -123,6 +123,7 @@
 .input-node {
   border-color: var(--accent-green);
   background: var(--accent-green-bg);
+  min-width: 320px;
 }
 
 .input-node:hover {
@@ -218,7 +219,7 @@
 .transform-node {
   border-color: var(--accent-purple);
   background: var(--accent-purple-bg);
-  min-width: 380px !important;
+  min-width: 480px !important;
 }
 
 .transform-node:hover {
@@ -435,6 +436,97 @@
 
 .react-flow__handle-connecting.async-handle {
   box-shadow: 0 0 20px rgba(94, 196, 255, 0.8);
+}
+
+/* -- skip_if_none toggle switch per output handle -- */
+/* Sliding toggle with "skip if None" label above the switch. */
+.skip-if-none-row {
+  display: flex;
+  align-items: flex-start;
+  padding: 0 0 4px 0;
+  margin-top: -2px;
+}
+
+.skip-if-none-toggle {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  flex-shrink: 0;
+  user-select: none;
+  position: relative;
+  min-width: 58px;
+}
+
+.skip-if-none-toggle .skip-if-none-label {
+  font-size: 5px;
+  font-weight: 600;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  transition: color 0.18s ease;
+}
+
+/* Hide the real checkbox — label wrapping it handles the click */
+.skip-if-none-toggle input[type="checkbox"] {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+  margin: 0;
+}
+
+/* Custom toggle pill track */
+.skip-if-none-toggle .skip-if-none-track {
+  width: 36px;
+  height: 20px;
+  border: 2px solid var(--border-muted);
+  display: flex;
+  border-radius: 999px;
+  background: var(--bg-canvas);
+  position: relative;
+  flex-shrink: 0;
+  transition: all 0.18s ease;
+  box-sizing: border-box;
+}
+
+/* Custom toggle knob */
+.skip-if-none-toggle .skip-if-none-track::after {
+  content: "";
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--text-dim);
+  transition: all 0.18s ease;
+}
+
+/* Checked state — pill track */
+.skip-if-none-toggle input[type="checkbox"]:checked ~ .skip-if-none-track {
+  border-color: var(--accent-purple);
+  background: rgba(120, 86, 255, 0.16);
+}
+
+/* Checked state — knob slides right and glows */
+.skip-if-none-toggle input[type="checkbox"]:checked ~ .skip-if-none-track::after {
+  left: 18px;
+  background: var(--accent-purple);
+  box-shadow: 0 0 7px rgba(120, 86, 255, 0.5);
+}
+.skip-if-none-toggle:has(input[type="checkbox"]:checked) .skip-if-none-label {
+  color: var(--accent-purple);
+}
+
+/* Arrow between input and output in InputOutputHandles */
+.node-feature-arrow {
+  color: var(--text-dim);
+  font-size: 14px;
+  flex-shrink: 0;
+  padding: 0 4px;
 }
 
 /* Fn handle row — visual indicator */
@@ -861,4 +953,358 @@
   font-size: 11px;
   color: var(--text-dim);
   font-weight: 400;
+}
+
+/* =============================================
+   Scope Node — subgraph container styles
+   ============================================= */
+
+/* -- Scope Node (compact node with InnerFlowEditor button) -- */
+.scope-node {
+  border-color: #3c6ac7;
+  background: rgb(14, 25, 46);
+  min-width: 300px;
+}
+
+.scope-node:hover {
+  border-color: #7ba3f2;
+}
+
+.scope-node.selected {
+  border-color: #5b8def;
+  box-shadow: 0 0 0 3px rgba(91, 141, 239, 0.2), 0 0 20px rgba(91, 141, 239, 0.1);
+}
+
+.scope-node .node-header-icon {
+  background: rgba(91, 141, 239, 0.2);
+  color: #5b8def;
+}
+
+.scope-node .react-flow__handle {
+  border-color: #5b8def !important;
+  background: #5b8def !important;
+}
+
+.scope-node .react-flow__handle-connecting {
+  box-shadow: 0 0 20px rgba(91, 141, 239, 0.8);
+}
+
+.scope-node.executing {
+  animation: node-loading-blue 1s linear infinite;
+}
+
+@keyframes node-loading-blue {
+  0% { border-style: solid; border-color: #5b8def; box-shadow: 0 0 8px rgba(91, 141, 239, 0.3); }
+  25% { border-style: dashed; border-color: #7ba3f2; box-shadow: 0 0 20px rgba(91, 141, 239, 0.5); }
+  50% { border-style: solid; border-color: #5b8def; box-shadow: 0 0 8px rgba(91, 141, 239, 0.3); }
+  75% { border-style: dashed; border-color: #7ba3f2; box-shadow: 0 0 20px rgba(91, 141, 239, 0.5); }
+  100% { border-style: solid; border-color: #5b8def; box-shadow: 0 0 8px rgba(91, 141, 239, 0.3); }
+}
+
+/* Scope flow selector row (button container) */
+.scope-flow-selector-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+/* Select Flow / Change Flow button */
+.scope-flow-select-btn {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border: 1.5px solid var(--accent-indigo);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--accent-indigo-bright);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.scope-flow-select-btn:hover {
+  background: var(--accent-indigo);
+  color: #ffffff;
+}
+
+/* Inner Flow summary row (shown when a flow is selected) */
+.scope-flow-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 10px;
+  border: 1.5px solid var(--border-muted);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.15);
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease;
+  margin-top: 4px;
+}
+
+.scope-flow-summary:hover {
+  border-color: #5b8def;
+  background: rgba(91, 141, 239, 0.08);
+}
+
+.scope-flow-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.scope-flow-id-label {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text-dim);
+  font-family: 'Cascadia Code', 'Fira Code', 'Consolas', monospace;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Scope code preview */
+.scope-code-preview {
+  margin-top: 4px;
+  padding: 6px 10px;
+  border: 1.5px solid var(--border-muted);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.2);
+  cursor: pointer;
+  transition: border-color 0.12s ease;
+  max-height: 60px;
+  overflow-y: auto;
+}
+
+.scope-code-preview:hover {
+  border-color: #5b8def;
+}
+
+.scope-code-pre {
+  margin: 0;
+  font-size: 11px;
+  font-family: 'Cascadia Code', 'Fira Code', 'Consolas', monospace;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  line-height: 1.5;
+}
+
+/* =============================================
+   Collector Node � shared-space aggregation
+   ============================================= */
+
+.collector-node {
+  border-color: var(--accent-pink);
+  background: var(--accent-pink-bg);
+  min-width: 280px !important;
+}
+
+.collector-node:hover {
+  border-color: var(--accent-pink-bright);
+}
+
+.collector-node.selected {
+  border-color: var(--accent-pink);
+  box-shadow: 0 0 24px var(--accent-pink-glow);
+}
+
+.collector-node .node-header-icon {
+  background: var(--accent-pink);
+  color: #ffffff;
+}
+
+.collector-node .react-flow__handle {
+  border-color: var(--accent-pink) !important;
+  background: var(--accent-pink) !important;
+}
+
+.collector-node .react-flow__handle-connecting {
+  box-shadow: 0 0 20px var(--accent-pink);
+}
+
+.collector-node.executing {
+  animation: node-loading-pink 1s linear infinite;
+}
+
+@keyframes node-loading-pink {
+  0% { border-style: solid; border-color: var(--accent-pink); box-shadow: 0 0 8px var(--accent-pink-glow); }
+  25% { border-style: dashed; border-color: var(--accent-pink-bright); box-shadow: 0 0 20px var(--accent-pink-glow); }
+  50% { border-style: solid; border-color: var(--accent-pink); box-shadow: 0 0 8px var(--accent-pink-glow); }
+  75% { border-style: dashed; border-color: var(--accent-pink-bright); box-shadow: 0 0 20px var(--accent-pink-glow); }
+  100% { border-style: solid; border-color: var(--accent-pink); box-shadow: 0 0 8px var(--accent-pink-glow); }
+}
+
+/* =============================================
+   Input Node � Multi-source redesign styles
+   ============================================= */
+
+.input-source-item {
+  position: relative;
+  background: rgba(0, 0, 0, 0.2);
+  border: 1.5px solid var(--border-muted);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+}
+
+.input-source-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.input-source-type-badge {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-green-bright);
+}
+
+.input-source-remove-btn {
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border-muted);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.12s ease;
+  padding: 0;
+}
+
+.input-source-remove-btn:hover {
+  border-color: #ff4444;
+  color: #ff4444;
+  background: rgba(255, 68, 68, 0.1);
+}
+
+.input-source-key-row {
+  margin-bottom: 6px;
+}
+
+.input-source-key-input {
+  font-family: 'Cascadia Code', 'Fira Code', 'Consolas', monospace;
+  font-size: 11px !important;
+}
+
+.input-source-add-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* Source type dropdown (custom, with lucide icons) */
+.source-type-dropdown-trigger {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 10px;
+  font-size: 12px;
+  border-radius: 8px;
+  border: 1.5px solid var(--border-muted);
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.12s ease;
+}
+
+.source-type-dropdown-trigger:hover,
+.source-type-dropdown-trigger:focus {
+  border-color: var(--accent-green);
+  outline: none;
+}
+
+.source-type-dropdown-menu {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 100;
+  background: var(--bg-elevated);
+  border: 1.5px solid var(--border-default);
+  border-radius: 8px;
+  margin-top: 4px;
+  overflow: hidden;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.3);
+}
+
+.source-type-dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+  font-weight: 500;
+  transition: background 0.1s ease;
+  font-family: inherit;
+}
+
+.source-type-dropdown-item:hover {
+  background: var(--bg-hover);
+}
+
+.source-type-dropdown-item:last-child {
+  border-radius: 0 0 8px 8px;
+}
+
+/* Keep all selects in input source config a consistent width */
+.input-source-item select.node-feature-select {
+  width: 170px;
+  min-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.node-feature-hint {
+  font-size: 11px;
+  color: var(--text-dim);
+  font-weight: 400;
+  padding: 4px 0;
+}
+
+.node-feature-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.node-feature-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-dim);
+  min-width: 70px;
+  flex-shrink: 0;
+}
+
+/* Input source handle � positioned inside source card */
+.input-source-item .input-source-handle {
+  border-color: var(--accent-green);
+  background: var(--accent-green);
+  right: -23px !important;
+}
+
+.input-source-item .input-source-handle:hover {
+  box-shadow: 0 0 12px var(--accent-green-glow);
+}
+
+.react-flow__handle-connecting.input-source-handle {
+  box-shadow: 0 0 20px var(--accent-green-glow);
 }

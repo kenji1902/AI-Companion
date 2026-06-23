@@ -94,6 +94,7 @@ export function useFlowExecution(nodesRef, edgesRef) {
         }
       }
       setExecResults(Object.values(placeholderMap));
+      console.log("[exec] Placeholders:", Object.values(placeholderMap).map(r => ({ id: r.node_id, status: r._status })));
 
       try {
         // Build skip map from node data (persisted in flow save)
@@ -106,6 +107,10 @@ export function useFlowExecution(nodesRef, edgesRef) {
 
         // Serialize flow and send to backend for execution
         const serializedFlow = serializeFlow(nodesRef.current, edgesRef.current);
+        // Debug: check what sources the InputNode has
+        const inputNode = serializedFlow.nodes.find(n => n.type === 'inputNode');
+        console.log("[exec] InputNode config sources:", inputNode?.config?.sources);
+        console.log("[exec] Raw node data sources:", nodesRef.current.find(n => n.type === 'inputNode')?.data?.sources);
 
         const stream = executeFlow(
           nodeId,
@@ -150,6 +155,7 @@ export function useFlowExecution(nodesRef, edgesRef) {
           });
 
           stream.onNodeStart((executingNodeId) => {
+            console.log(`[onNodeStart] ${executingNodeId}`);
             setCurrentlyExecutingId(executingNodeId);
             setExecResults((prev) =>
               (prev || []).map((r) =>
@@ -159,6 +165,7 @@ export function useFlowExecution(nodesRef, edgesRef) {
           });
 
           stream.onNodeResult((result) => {
+            console.log(`[onNodeResult] id=${result.node_id} status=${result._status} outputs=`, result.outputs);
             if (result.node_id) {
               cacheRef.current[result.node_id] = result;
               saveCache(cacheRef.current);
@@ -207,11 +214,11 @@ export function useFlowExecution(nodesRef, edgesRef) {
             );
           });
 
-          stream.onTts((nid, token) => {
+          stream.onTts((nid, token, model, voice) => {
             // TTS tokens are dispatched via a dedicated event channel.
             // Forward to a custom event that audio service can pick up.
             window.dispatchEvent(
-              new CustomEvent("ai-tts", { detail: { nodeId: nid, token } })
+              new CustomEvent("ai-tts", { detail: { nodeId: nid, token, model, voice } })
             );
           });
 

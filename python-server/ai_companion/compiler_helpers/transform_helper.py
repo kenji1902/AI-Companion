@@ -3,7 +3,50 @@ import io as _io
 import concurrent.futures as _futures
 
 
-def _transform_exec(code, inputs, output_defs, _on_stdout=None):
+def _skip_downstream(decider_id, downstream_ids, results, skip_map):
+    """
+    Mark downstream nodes as skipped when a decider output is None.
+    
+    When a decider (TransformNode with skip_if_none) produces None for an output,
+    all downstream nodes connected to that output handle should be skipped.
+    This function stores skipped results and adds all downstream nodes to skip_map
+    so they are also skipped during execution.
+    
+    The skip_map cascades at compile time (the emitter finds all transitive
+    downstream nodes), so at runtime we only need to mark the provided IDs.
+    
+    Args:
+        decider_id: The decider node that produced None
+        downstream_ids: List of downstream node IDs to mark as skipped
+        results: The shared results dict
+        skip_map: The shared skip_map dict to propagate skip downstream
+    """
+    if not downstream_ids:
+        return
+    
+    for node_id in downstream_ids:
+        if node_id in results and results[node_id].get("_skipped"):
+            continue
+        
+        # Mark node as skipped
+        results[node_id] = {
+            "node_id": node_id,
+            "node_type": "unknown",
+            "node_label": node_id,
+            "outputs": {},
+            "execution_log": {},
+            "error": None,
+            "_skipped": True,
+            "_hide": True,
+        }
+        
+        # Propagate to skip_map so downstream nodes are also skipped
+        # (This handles cases where the node hasn't been visited yet)
+        if skip_map is not None:
+            skip_map[node_id] = True
+
+
+def _transform_exec(code, inputs, output_defs, _on_stdout=None, show_all_vars=False):
     """
     Execute user code with inputs, capture stdout.
 
@@ -55,8 +98,24 @@ def _transform_exec(code, inputs, output_defs, _on_stdout=None):
         for _out_name in output_defs:
             _val = _exec_snapshot.get(_out_name, _exec_snapshot.get("result", None))
             _outputs[f"out-{_out_name}"] = _val
+        # Also capture any other user-modified variables (for scope bridging)
+        if show_all_vars:
+            _user_vars = {k: v for k, v in _exec_snapshot.items()
+                          if not k.startswith("_") and k not in ("__builtins__", "__name__", "print", "inputs")}
+            for _k in list(output_defs):
+                _user_vars.pop(_k, None)
+            if _user_vars:
+                _outputs["_all_vars"] = _user_vars
     else:
-        _outputs["result"] = _exec_snapshot.get("result", None)
+        # No output defs: look for 'result', then fallback to all user-defined locals
+        _val = _exec_snapshot.get("result")
+        if _val is None:
+            # Return all non-underscore, non-builtin local variables
+            _user_vars = {k: v for k, v in _exec_snapshot.items()
+                          if not k.startswith("_") and k not in ("__builtins__", "__name__", "print", "inputs")}
+            _outputs["result"] = _user_vars if _user_vars else None
+        else:
+            _outputs["result"] = _val
     return _outputs, _stdout_text, _error
 
 

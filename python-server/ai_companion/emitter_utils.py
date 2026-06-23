@@ -33,17 +33,27 @@ def resolve_inputs_stmts(node_id: str, inputs_schema: list) -> list:
         target_key_const = ast.Constant(target_key)
 
         if source_key is not None:
-            # results["src"]["outputs"].get("src_key")
+            # results.get("src_id", {}).get("outputs", {}).get("src_key")
+            # Uses .get() at every level so missing upstream nodes don't crash
+            empty_dict = ast.Dict(keys=[], values=[])
             source_expr = ast.Call(
                 func=ast.Attribute(
-                    value=ast.Subscript(
-                        value=ast.Subscript(
-                            value=ast.Name(id="results", ctx=ast.Load()),
-                            slice=ast.Constant(source_id),
+                    value=ast.Call(
+                        func=ast.Attribute(
+                            value=ast.Call(
+                                func=ast.Attribute(
+                                    value=ast.Name(id="results", ctx=ast.Load()),
+                                    attr="get",
+                                    ctx=ast.Load(),
+                                ),
+                                args=[ast.Constant(source_id), empty_dict],
+                                keywords=[],
+                            ),
+                            attr="get",
                             ctx=ast.Load(),
                         ),
-                        slice=ast.Constant("outputs"),
-                        ctx=ast.Load(),
+                        args=[ast.Constant("outputs"), empty_dict],
+                        keywords=[],
                     ),
                     attr="get",
                     ctx=ast.Load(),
@@ -52,15 +62,24 @@ def resolve_inputs_stmts(node_id: str, inputs_schema: list) -> list:
                 keywords=[],
             )
         else:
-            # Entire outputs dict as fallback
-            source_expr = ast.Subscript(
-                value=ast.Subscript(
-                    value=ast.Name(id="results", ctx=ast.Load()),
-                    slice=ast.Constant(source_id),
+            # Entire outputs dict as fallback — safe .get() chain
+            empty_dict = ast.Dict(keys=[], values=[])
+            source_expr = ast.Call(
+                func=ast.Attribute(
+                    value=ast.Call(
+                        func=ast.Attribute(
+                            value=ast.Name(id="results", ctx=ast.Load()),
+                            attr="get",
+                            ctx=ast.Load(),
+                        ),
+                        args=[ast.Constant(source_id), empty_dict],
+                        keywords=[],
+                    ),
+                    attr="get",
                     ctx=ast.Load(),
                 ),
-                slice=ast.Constant("outputs"),
-                ctx=ast.Load(),
+                args=[ast.Constant("outputs")],
+                keywords=[],
             )
 
         if is_fallback:
@@ -105,16 +124,26 @@ def resolve_inputs_stmts(node_id: str, inputs_schema: list) -> list:
             # Fallback: if _inputs["key"] is None, try source["result"] (for "output" keys)
             # Only add fallback if the source_key is "output" (meaning no specific handle was wired)
             if source_key == "output":
+                # results.get("src_id", {}).get("outputs", {}).get("result")
+                empty_dict = ast.Dict(keys=[], values=[])
                 fallback_val = ast.Call(
                     func=ast.Attribute(
-                        value=ast.Subscript(
-                            value=ast.Subscript(
-                                value=ast.Name(id="results", ctx=ast.Load()),
-                                slice=ast.Constant(source_id),
+                        value=ast.Call(
+                            func=ast.Attribute(
+                                value=ast.Call(
+                                    func=ast.Attribute(
+                                        value=ast.Name(id="results", ctx=ast.Load()),
+                                        attr="get",
+                                        ctx=ast.Load(),
+                                    ),
+                                    args=[ast.Constant(source_id), empty_dict],
+                                    keywords=[],
+                                ),
+                                attr="get",
                                 ctx=ast.Load(),
                             ),
-                            slice=ast.Constant("outputs"),
-                            ctx=ast.Load(),
+                            args=[ast.Constant("outputs"), empty_dict],
+                            keywords=[],
                         ),
                         attr="get",
                         ctx=ast.Load(),

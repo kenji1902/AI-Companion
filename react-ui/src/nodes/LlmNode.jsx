@@ -1,5 +1,5 @@
 import React from "react";
-import { Bot } from "lucide-react";
+import { Bot, Braces } from "lucide-react";
 import { Handle, Position } from "reactflow";
 import { useNodeMeta } from "./shared/useNodeMeta";
 import { useNodeSettings } from "./shared/useNodeSettings";
@@ -28,7 +28,7 @@ export const executor = {
       deepseekModel: data.deepseekModel || "deepseek-chat",
       systemPrompt: data.systemPrompt || "",
       userMessage: data.userMessage || "",
-      tools: data.tools || {},
+      outputFormat: data.outputFormat || null,
       asyncMode: data.asyncMode || false,
       streamOutput: data.streamOutput !== false,
       includeInResults: data.includeInResults !== false,
@@ -50,7 +50,7 @@ export const executor = {
       deepseekModel: data.deepseekModel || "deepseek-chat",
       systemPrompt: data.systemPrompt || "",
       userMessage: data.userMessage || "",
-      tools: data.tools || {},
+      outputFormat: data.outputFormat || null,
       asyncMode: data.asyncMode || false,
       streamOutput: data.streamOutput !== false,
       includeInResults: data.includeInResults !== false,
@@ -72,7 +72,7 @@ export const executor = {
       deepseekModel: config.deepseekModel || "deepseek-chat",
       systemPrompt: config.systemPrompt || "",
       userMessage: config.userMessage || "",
-      tools: config.tools || {},
+      outputFormat: config.outputFormat || null,
       variables: variables.length > 0 ? variables : undefined,
       asyncMode: config.asyncMode || false,
       streamOutput: config.streamOutput !== false,
@@ -93,36 +93,35 @@ export const executor = {
       });
 
       stream.onError((err) => {
-        // Fallback to regular execute
         reject(err);
       });
     });
   },
 };
 
-/** Tool row component — clickable name opens prompt editor */
-function ToolRow({ name, config, onEdit, onToggle, onRemove }) {
+/** Structured output schema row component */
+function OutputFormatRow({ format, onEdit, onRemove }) {
+  const label = format.name || "Unnamed";
+  const hasSchema = format.schema && Object.keys(format.schema).length > 0;
   return (
-    <div className="node-feature-variable-row tool-row">
-      <span className="tool-row-indicator" />
+    <div className="node-feature-variable-row">
+      <Braces size={14} className="node-feature-handle-icon" />
       <span
         className="tool-row-name"
-        onClick={() => onEdit(name)}
-        title="Click to edit tool prompt"
+        onClick={onEdit}
+        title="Click to edit JSON schema"
       >
-        {name}
+        {label}
       </span>
-      <button
-        className="tool-row-toggle"
-        onClick={() => onToggle(name)}
-        title={config.enabled !== false ? "Disable tool" : "Enable tool"}
-      >
-        {config.enabled !== false ? "ON" : "OFF"}
-      </button>
+      {hasSchema && (
+        <span className="node-feature-badge" title="Structured output enabled">
+          JSON
+        </span>
+      )}
       <button
         className="node-feature-remove-btn"
-        onClick={() => onRemove(name)}
-        title="Remove tool"
+        onClick={onRemove}
+        title="Remove"
       >
         ×
       </button>
@@ -139,11 +138,11 @@ export default function LlmNode({ data, selected }) {
   const deepseekModel = data.deepseekModel || "deepseek-chat";
   const systemPrompt = data.systemPrompt || "";
   const userMessage = data.userMessage || "";
-  const tools = data.tools || {};
+  const outputFormat = data.outputFormat || null;
   const inputs = useVariableInputs(data);
   const fnInputs = useFunctionInputs(data);
   const asyncMode = data.asyncMode || false;
-  const streamOutput = data.streamOutput !== false; // default enabled
+  const streamOutput = data.streamOutput !== false;
 
   const update = (changes) => data.onUpdate?.({ ...data, ...changes });
 
@@ -175,47 +174,6 @@ export default function LlmNode({ data, selected }) {
     });
   };
 
-  const addTool = () => {
-    const name = `tool${Object.keys(tools).length + 1}`;
-    update({
-      tools: {
-        ...tools,
-        [name]: { enabled: true, prompt: `When you need to perform this task, respond with: [${name.toUpperCase()}: <args>]` },
-      },
-    });
-  };
-
-  const removeTool = (name) => {
-    const newTools = { ...tools };
-    delete newTools[name];
-    update({ tools: newTools });
-  };
-
-  const toggleTool = (name) => {
-    update({
-      tools: {
-        ...tools,
-        [name]: { ...tools[name], enabled: !(tools[name]?.enabled !== false) },
-      },
-    });
-  };
-
-  const editToolPrompt = (name) => {
-    data.openModal?.({
-      title: `Tool: ${name}`,
-      value: tools[name]?.prompt || "",
-      language: "markdown",
-      onChange: (val) => {
-        update({
-          tools: {
-            ...tools,
-            [name]: { ...tools[name], prompt: val },
-          },
-        });
-      },
-    });
-  };
-
   const openSystemPrompt = () => {
     data.openModal?.({
       title: "System Prompt",
@@ -223,6 +181,40 @@ export default function LlmNode({ data, selected }) {
       language: "markdown",
       onChange: (val) => update({ systemPrompt: val }),
     });
+  };
+
+  const editOutputFormat = () => {
+    data.openModal?.({
+      title: "Structured Output Schema",
+      value: outputFormat ? JSON.stringify(outputFormat, null, 2) : "",
+      language: "json",
+      placeholder: `{\n  "type": "object",\n  "properties": {\n    "result": { "type": "string" }\n  }\n}`,
+      onChange: (val) => {
+        try {
+          const parsed = val.trim() ? JSON.parse(val) : null;
+          update({ outputFormat: parsed });
+        } catch {
+          // Invalid JSON — don't update
+        }
+      },
+    });
+  };
+
+  const addOutputFormat = () => {
+    const defaultSchema = {
+      name: "structured_output",
+      schema: {
+        type: "object",
+        properties: {
+          result: { type: "string" },
+        },
+      },
+    };
+    update({ outputFormat: defaultSchema });
+  };
+
+  const removeOutputFormat = () => {
+    update({ outputFormat: null });
   };
 
   return (
@@ -233,7 +225,7 @@ export default function LlmNode({ data, selected }) {
       <div className="node-body node-feature-body">
         <DescriptionSection description={description} onEdit={openDescModal} />
 
-        {/* Variable inputs — same as transform node */}
+        {/* Variable inputs */}
         <VariableInputHandles {...inputs} />
         <FunctionInputHandles {...fnInputs} />
 
@@ -269,7 +261,7 @@ export default function LlmNode({ data, selected }) {
           </div>
         </div>
 
-        {/* System Prompt — clickable text + output handle */}
+        {/* System Prompt */}
         <div className="node-feature-section">
           <div className="node-feature-section-header">
             <span>System Prompt</span>
@@ -297,7 +289,7 @@ export default function LlmNode({ data, selected }) {
           </div>
         </div>
 
-        {/* Voice Config — separate input from VoiceNode */}
+        {/* Voice Config */}
         <div className="node-feature-section">
           <div className="node-feature-section-header">
             <span>Voice Config</span>
@@ -315,7 +307,7 @@ export default function LlmNode({ data, selected }) {
           </div>
         </div>
 
-        {/* User message — static text input, no handle */}
+        {/* User message */}
         <div className="node-feature-section">
           <div className="node-feature-section-header">
             <span>User Message</span>
@@ -329,29 +321,27 @@ export default function LlmNode({ data, selected }) {
           />
         </div>
 
-        {/* Tools section */}
+        {/* Structured Output section — replaces old Tools */}
         <div className="node-feature-section">
           <div className="node-feature-section-header">
-            <span>Tools</span>
-            <button className="node-feature-add-btn" onClick={addTool} title="Add tool">
-              +
-            </button>
+            <span>Structured Output</span>
+            {!outputFormat && (
+              <button className="node-feature-add-btn" onClick={addOutputFormat} title="Add structured output schema">
+                +
+              </button>
+            )}
           </div>
-          {Object.keys(tools).length === 0 && (
+          {!outputFormat ? (
             <div className="node-feature-empty-hint">
-              Add tools to give the LLM extra capabilities
+              Define a JSON schema to get structured output from the LLM
             </div>
-          )}
-          {Object.entries(tools).map(([name, toolConfig]) => (
-            <ToolRow
-              key={name}
-              name={name}
-              config={toolConfig}
-              onEdit={editToolPrompt}
-              onToggle={toggleTool}
-              onRemove={removeTool}
+          ) : (
+            <OutputFormatRow
+              format={outputFormat}
+              onEdit={editOutputFormat}
+              onRemove={removeOutputFormat}
             />
-          ))}
+          )}
         </div>
       </div>
     </div>
