@@ -554,9 +554,19 @@ class PipelineCompiler:
                 
                 # Downstream nodes (reachable from collector) should re-execute on every tick.
                 # Pass their IDs so the collector worker clears them from results before
-                # each recursive compiled_flow call, forcing fresh execution.
+                # each compiled_flow call, forcing fresh execution.
+                # NOTE: Scope nodes are EXCLUDED from clear_ids because they use
+                # dynamic_inputs to re-read data from results on each loop iteration
+                # and their while True loop means they should not be re-executed.
                 collector_downstream_set = find_downstream_nodes(collector_node_id, node_map)
-                collector_downstream_ids = [nid for nid in parent_order if nid in collector_downstream_set]
+                collector_downstream_ids = []
+                for nid in parent_order:
+                    if nid not in collector_downstream_set:
+                        continue
+                    entry = node_map.get(nid)
+                    if entry and entry["node"].get("type") == "scopeNode":
+                        continue  # scope nodes re-read via dynamic_inputs
+                    collector_downstream_ids.append(nid)
                 input_config["_collector_downstream_ids"] = collector_downstream_ids
                 
                 # Ensure threading import is present
@@ -782,11 +792,13 @@ class PipelineCompiler:
                 scope_config = dict(config)
                 scope_config["_inner_code"] = inner_code
 
-                # If this scope is downstream of a collector with autoRun=False,
-                # inject dynamic_inputs so its input variables re-read from results
-                # in real-time (instead of being frozen at scope start).
-                _auto_run = collector_config.get("autoRun", True)
-                if has_collector and collector_node_id and not _auto_run:
+                # Inject dynamic_inputs so scope inputs from the collector
+                # re-read from results on every variable access instead of
+                # being frozen at scope start. This is needed for BOTH
+                # autoRun=True (where compiled_flow runs in its own thread
+                # so the collector keeps ticking) and autoRun=False (where
+                # the scope blocks compiled_flow).
+                if has_collector and collector_node_id:
                     _upstream_dynamic = {}
                     for _src_id, _src_key, _tgt_key, _is_fb in schemas:
                         if _src_id == collector_node_id:

@@ -300,14 +300,46 @@ class CollectorEmitter(BaseEmitter):
                                     ],
                                     orelse=[],
                                 ),
-                                # compiled_flow(results, callbacks) — uses the shared results dict
+                                # Run compiled_flow in a separate daemon thread so the
+                                # collector worker keeps ticking. Otherwise a downstream
+                                # scope node with a while True loop would block the
+                                # collector worker thread permanently, preventing new
+                                # data from being produced.
                                 ast.Expr(
                                     value=ast.Call(
-                                        func=ast.Name(id="compiled_flow", ctx=ast.Load()),
-                                        args=[
-                                            ast.Name(id="results", ctx=ast.Load()),
-                                            ast.Name(id="callbacks", ctx=ast.Load()),
-                                        ],
+                                        func=ast.Attribute(
+                                            value=ast.Call(
+                                                func=ast.Attribute(
+                                                    value=ast.Name(id="threading", ctx=ast.Load()),
+                                                    attr="Thread",
+                                                    ctx=ast.Load(),
+                                                ),
+                                                args=[],
+                                                keywords=[
+                                                    ast.keyword(
+                                                        arg="target",
+                                                        value=ast.Name(id="compiled_flow", ctx=ast.Load()),
+                                                    ),
+                                                    ast.keyword(
+                                                        arg="args",
+                                                        value=ast.Tuple(
+                                                            elts=[
+                                                                ast.Name(id="results", ctx=ast.Load()),
+                                                                ast.Name(id="callbacks", ctx=ast.Load()),
+                                                            ],
+                                                            ctx=ast.Load(),
+                                                        ),
+                                                    ),
+                                                    ast.keyword(
+                                                        arg="daemon",
+                                                        value=ast.Constant(True),
+                                                    ),
+                                                ],
+                                            ),
+                                            attr="start",
+                                            ctx=ast.Load(),
+                                        ),
+                                        args=[],
                                         keywords=[],
                                     ),
                                 ),
