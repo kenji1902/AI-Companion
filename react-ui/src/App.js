@@ -1,12 +1,12 @@
 import React, { useState, useCallback, useRef, useMemo, useEffect } from "react";
 import ReactFlow, {
   Background,
-  Controls,
   MiniMap,
   useNodesState,
   useEdgesState,
   ReactFlowProvider,
 } from "reactflow";
+import FlowControls from "./components/FlowControls";
 import { createPortal } from "react-dom";
 import { Volume2 } from "lucide-react";
 import "reactflow/dist/style.css";
@@ -37,16 +37,92 @@ function cssVar(name) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
+function genId() {
+  // Generate a short unique ID like "a1b2c3d4" using crypto
+  const arr = new Uint8Array(4);
+  crypto.getRandomValues(arr);
+  return Array.from(arr, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 function Flow() {
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState([]);
   const [selectedNode, setSelectedNode] = useState(null);
   const [modal, setModal] = useState(null);
+  const [tool, setTool] = useState("pointer"); // "pointer" or "hand"
+  const [spaceHeld, setSpaceHeld] = useState(false);
   const reactFlowInstance = useRef(null);
   const nodesRef = useRef(nodes);
   const edgesRef = useRef(edges);
   nodesRef.current = nodes;
   edgesRef.current = edges;
+
+  // Spacebar toggles hand tool while held
+  useEffect(() => {
+    const down = (e) => { if (e.code === "Space" && !e.repeat && !modal) { e.preventDefault(); setSpaceHeld(true); } };
+    const up = (e) => { if (e.code === "Space") { e.preventDefault(); setSpaceHeld(false); } };
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); };
+  }, [modal]);
+
+  // ─── Copy / Paste ───
+  const clipboardRef = useRef(null);
+
+  useEffect(() => {
+    const handler = (e) => {
+      if (modal) return;
+      const rf = reactFlowInstance.current;
+      if (!rf) return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key === "c") {
+        // Copy: save selected nodes + their internal edges
+        const selectedNodes = rf.getNodes().filter((n) => n.selected);
+        if (selectedNodes.length === 0) return;
+        const selectedIds = new Set(selectedNodes.map((n) => n.id));
+        const selectedEdges = rf.getEdges().filter((e) => selectedIds.has(e.source) && selectedIds.has(e.target));
+        clipboardRef.current = { nodes: selectedNodes, edges: selectedEdges };
+        e.preventDefault();
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key === "v") {
+        // Paste: clone clipboard nodes with offset + new IDs
+        if (!clipboardRef.current) return;
+        const { nodes: srcNodes, edges: srcEdges } = clipboardRef.current;
+        const offset = 40;
+        const idMap = {};
+        const newNodes = srcNodes.map((n) => {
+          // Generate a completely fresh unique ID — no trace of the original ID
+          const newId = `${n.type || "node"}-${genId()}`;
+          idMap[n.id] = newId;
+          return {
+            ...n,
+            id: newId,
+            position: { x: n.position.x + offset, y: n.position.y + offset },
+            selected: true,
+            data: { ...n.data },
+          };
+        });
+        // Deselect old nodes
+        setNodes((nds) =>
+          nds.map((n) => ({ ...n, selected: false })).concat(newNodes)
+        );
+        // Clone edges with mapped IDs
+        const newEdges = srcEdges.map((ed) => ({
+          ...ed,
+          id: `reactflow__edge-${idMap[ed.source] || ed.source}-${ed.sourceHandle || "output"}-${idMap[ed.target] || ed.target}-${ed.targetHandle || "input"}`,
+          source: idMap[ed.source] || ed.source,
+          target: idMap[ed.target] || ed.target,
+        }));
+        setEdges((eds) => [...eds, ...newEdges]);
+        e.preventDefault();
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [modal, setNodes, setEdges]);
+
+  const isPanMode = tool === "hand" || spaceHeld;
 
   // Determine flow ID from query param ?flow=xxx, default to "flow-main"
   function getInitialFlowId() {
@@ -306,7 +382,7 @@ function Flow() {
         }
 
         return nds.concat({
-          id: `${type}-${Date.now()}`,
+          id: `${type}-${genId()}`,
           type,
           position: pos,
           data: defaultData,
@@ -318,6 +394,15 @@ function Flow() {
   );
 
   const onNodeClick = useCallback((_, n) => setSelectedNode(n), []);
+
+  // When nodes are deleted (Delete/Backspace key), also remove their edges
+  const onNodesDelete = useCallback(
+    (deleted) => {
+      const deletedIds = new Set(deleted.map((n) => n.id));
+      setEdges((eds) => eds.filter((e) => !deletedIds.has(e.source) && !deletedIds.has(e.target)));
+    },
+    [setEdges]
+  );
   const onPaneClick = useCallback(() => setSelectedNode(null), []);
 
   const handleNodesChange = useCallback(
@@ -471,6 +556,7 @@ function Flow() {
           onDrop={onDrop}
           onDragOver={onDragOver}
           onNodeClick={onNodeClick}
+          onNodesDelete={onNodesDelete}
           onPaneClick={onPaneClick}
           onInit={onInit}
           nodeTypes={nodeTypes}
@@ -479,12 +565,13 @@ function Flow() {
           fitViewOptions={{ minZoom: 0.1, maxZoom: 4 }}
           minZoom={0.05}
           maxZoom={2}
-          panOnDrag={!modal}
+          panOnDrag={isPanMode}
           zoomOnScroll={!modal}
           panOnScroll={false}
-          selectionOnDrag={false}
+          selectionOnDrag={!isPanMode}
+          nodesDraggable={!isPanMode}
         >
-          <Controls />
+          <FlowControls tool={tool} setTool={setTool} />
           <MiniMap />
           <Background variant="dots" gap={24} size={3} color={cssVar("--dot-color")} />
         </ReactFlow>

@@ -115,23 +115,52 @@ body {
   background: var(--bg-canvas) !important;
 }
 
-.react-flow__controls {
+/* Custom unified controls panel (zoom + tool toggle) */
+.flow-controls-panel {
+  position: absolute;
+  bottom: 16px;
+  left: 16px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
   background: var(--bg-elevated);
   border: 2px solid var(--border-muted);
   border-radius: 14px;
   overflow: hidden;
 }
 
-.react-flow__controls-button {
-  background: var(--bg-elevated);
+.flow-controls-btn {
+  padding: 7px 14px;
+  border: none;
   border-bottom: 2px solid var(--border-muted);
-  fill: var(--text-primary);
-  padding: 6px;
-  transition: background 0.15s ease;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 15px;
+  cursor: pointer;
+  transition: all 0.12s ease;
+  line-height: 1;
+  font-weight: 600;
+  text-align: center;
 }
 
-.react-flow__controls-button:hover {
+.flow-controls-btn:last-child {
+  border-bottom: none;
+}
+
+.flow-controls-btn:hover {
   background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.flow-controls-btn.active {
+  background: var(--accent-indigo);
+  color: #ffffff;
+}
+
+.flow-controls-divider {
+  height: 2px;
+  background: var(--border-muted);
+  margin: 0;
 }
 
 .react-flow__minimap {
