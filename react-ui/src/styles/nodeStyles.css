@@ -219,7 +219,7 @@
 .transform-node {
   border-color: var(--accent-purple);
   background: var(--accent-purple-bg);
-  min-width: 380px !important;
+  min-width: 480px !important;
 }
 
 .transform-node:hover {
