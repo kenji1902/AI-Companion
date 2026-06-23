@@ -123,6 +123,7 @@
 .input-node {
   border-color: var(--accent-green);
   background: var(--accent-green-bg);
+  min-width: 320px;
 }
 
 .input-node:hover {
@@ -960,8 +961,9 @@
 
 /* -- Scope Node (compact node with InnerFlowEditor button) -- */
 .scope-node {
-  border-color: #5b8def;
-  background: linear-gradient(135deg, rgba(91, 141, 239, 0.06), rgba(91, 141, 239, 0.02));
+  border-color: #3c6ac7;
+  background: rgb(14, 25, 46);
+  min-width: 300px;
 }
 
 .scope-node:hover {
@@ -979,8 +981,8 @@
 }
 
 .scope-node .react-flow__handle {
-  border-color: #5b8def;
-  background: #5b8def;
+  border-color: #5b8def !important;
+  background: #5b8def !important;
 }
 
 .scope-node .react-flow__handle-connecting {
@@ -1118,8 +1120,8 @@
 }
 
 .collector-node .react-flow__handle {
-  border-color: var(--accent-pink);
-  background: var(--accent-pink);
+  border-color: var(--accent-pink) !important;
+  background: var(--accent-pink) !important;
 }
 
 .collector-node .react-flow__handle-connecting {
@@ -1200,11 +1202,74 @@
   gap: 4px;
 }
 
-.input-source-type-btn {
-  font-size: 10px !important;
-  padding: 4px 8px !important;
-  flex: 1;
-  min-width: 80px;
+/* Source type dropdown (custom, with lucide icons) */
+.source-type-dropdown-trigger {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 10px;
+  font-size: 12px;
+  border-radius: 8px;
+  border: 1.5px solid var(--border-muted);
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.12s ease;
+}
+
+.source-type-dropdown-trigger:hover,
+.source-type-dropdown-trigger:focus {
+  border-color: var(--accent-green);
+  outline: none;
+}
+
+.source-type-dropdown-menu {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 100;
+  background: var(--bg-elevated);
+  border: 1.5px solid var(--border-default);
+  border-radius: 8px;
+  margin-top: 4px;
+  overflow: hidden;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.3);
+}
+
+.source-type-dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+  font-weight: 500;
+  transition: background 0.1s ease;
+  font-family: inherit;
+}
+
+.source-type-dropdown-item:hover {
+  background: var(--bg-hover);
+}
+
+.source-type-dropdown-item:last-child {
+  border-radius: 0 0 8px 8px;
+}
+
+/* Keep all selects in input source config a consistent width */
+.input-source-item select.node-feature-select {
+  width: 170px;
+  min-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .node-feature-hint {
@@ -1233,9 +1298,7 @@
 .input-source-item .input-source-handle {
   border-color: var(--accent-green);
   background: var(--accent-green);
-  width: 10px;
-  height: 10px;
-  right: -14px !important;
+  right: -23px !important;
 }
 
 .input-source-item .input-source-handle:hover {

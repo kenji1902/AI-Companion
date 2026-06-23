@@ -17,6 +17,8 @@ function refreshEdgeColors() {
   EDGE_COLORS.splitterNode = cssVar("--accent-pink");
   EDGE_COLORS.joinNode = cssVar("--accent-cyan");
   EDGE_COLORS.voiceNode = cssVar("--accent-cyan");
+  EDGE_COLORS.scopeNode = "#5b8def";
+  EDGE_COLORS.collectorNode = cssVar("--accent-pink");
 }
 
 refreshEdgeColors();

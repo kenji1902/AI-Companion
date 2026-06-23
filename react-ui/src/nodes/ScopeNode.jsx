@@ -179,7 +179,7 @@ export default function ScopeNode({ data, selected }) {
   return (
     <div
       className={`custom-node scope-node ${selected ? "selected" : ""} ${executing ? "executing" : ""}`}
-      style={{ resize: "both", overflow: "hidden", minWidth: 260, minHeight: 220 }}
+      style={{ resize: "both", overflow: "clip", overflowClipMargin: 30, minWidth: 260, minHeight: 220 }}
     >
       <HeaderSection
         icon={Box}

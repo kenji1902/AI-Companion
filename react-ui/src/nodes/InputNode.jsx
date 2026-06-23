@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { Handle, Position } from "reactflow";
-import { ArrowUpFromDot, Mic, Camera, Monitor, Webhook, Cable, Trash2 } from "lucide-react";
+import { ArrowUpFromDot, Trash2, Mic, Camera, Monitor, Webhook, Cable } from "lucide-react";
 import { useNodeMeta } from "./shared/useNodeMeta";
 import { useNodeSettings } from "./shared/useNodeSettings";
 import { HeaderSection } from "./features/Header/HeaderSection";
@@ -8,11 +8,11 @@ import { DescriptionSection } from "./features/Description/DescriptionSection";
 import { executeNode, fetchDevices } from "../services/api";
 
 const SOURCE_TYPES = [
-  { value: "mic", label: "🎤 Microphone", icon: Mic },
-  { value: "camera", label: "📷 Camera", icon: Camera },
-  { value: "screen", label: "🖥️ Screen", icon: Monitor },
-  { value: "websocket", label: "🌐 WebSocket", icon: Webhook },
-  { value: "tcp", label: "🔌 TCP/UDP", icon: Cable },
+  { value: "mic", label: "Microphone", icon: Mic },
+  { value: "camera", label: "Camera", icon: Camera },
+  { value: "screen", label: "Screen", icon: Monitor },
+  { value: "websocket", label: "WebSocket", icon: Webhook },
+  { value: "tcp", label: "TCP/UDP", icon: Cable },
 ];
 
 const SOURCE_CONFIG_FIELDS = {
@@ -194,6 +194,16 @@ export default function InputNode({ data, selected }) {
       <div className="node-body node-feature-body">
         <DescriptionSection description={description} onEdit={openDescModal} />
 
+        {/* Add source dropdown — after description */}
+        <div className="node-feature-section">
+          <div className="node-feature-section-header">
+            <span>Add Source</span>
+          </div>
+          <div className="input-source-add-row">
+            <SourceTypeDropdown onSelect={addSource} />
+          </div>
+        </div>
+
         {/* Per-source output handles and config */}
         <div className="node-feature-section">
           <div className="node-feature-section-header">
@@ -201,7 +211,7 @@ export default function InputNode({ data, selected }) {
           </div>
 
           {sources.length === 0 && (
-            <div className="node-feature-hint">Add sources below. Each source gets its own thread and output handle.</div>
+            <div className="node-feature-hint">No sources yet. Add one above.</div>
           )}
 
           {sources.map((src, i) => (
@@ -212,7 +222,7 @@ export default function InputNode({ data, selected }) {
                 position={Position.Right}
                 id={src.key || `source_${i + 1}`}
                 className="input-source-handle"
-                style={{ top: "50%", right: -8 }}
+                style={{ top: "50%", right: -50 }}
               />
 
               <div className="input-source-header">
@@ -236,22 +246,6 @@ export default function InputNode({ data, selected }) {
               {getConfigFields(src.type).map((field) => renderConfigField(field, src, i))}
             </div>
           ))}
-        </div>
-
-        {/* Add source dropdown */}
-        <div className="node-feature-section">
-          <div className="input-source-add-row">
-            {SOURCE_TYPES.map((st) => (
-              <button
-                key={st.value}
-                className="node-feature-add-btn input-source-type-btn"
-                onClick={() => addSource(st.value)}
-                title={`Add ${st.label} source`}
-              >
-                {st.label}
-              </button>
-            ))}
-          </div>
         </div>
       </div>
     </div>
@@ -280,4 +274,46 @@ function getDefaultConfig(type, devices) {
 
 function getConfigFields(type) {
   return SOURCE_CONFIG_FIELDS[type] || [];
+}
+
+/** Custom dropdown with lucide icons (can't use icons inside <select> options). */
+function SourceTypeDropdown({ onSelect }) {
+  const [open, setOpen] = useState(false);
+  const ref = React.useRef(null);
+
+  // Close on click outside
+  useEffect(() => {
+    if (!open) return;
+    const handler = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [open]);
+
+  return (
+    <div ref={ref} style={{ position: "relative", width: "100%" }}>
+      <button
+        className="source-type-dropdown-trigger"
+        onClick={() => setOpen(!open)}
+      >
+        {open ? "Select source type…" : "Select source type…"}
+      </button>
+      {open && (
+        <div className="source-type-dropdown-menu">
+          {SOURCE_TYPES.map((st) => {
+            const Icon = st.icon;
+            return (
+              <button
+                key={st.value}
+                className="source-type-dropdown-item"
+                onClick={() => { onSelect(st.value); setOpen(false); }}
+              >
+                <Icon size={14} strokeWidth={2} />
+                {st.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
 }
