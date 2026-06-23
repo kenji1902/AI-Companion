@@ -9,6 +9,8 @@ import { useDynamicOutputs } from "./features/DynamicOutputs/useDynamicOutputs";
 import { DynamicOutputHandles } from "./features/DynamicOutputs/DynamicOutputHandles";
 import { DescriptionSection } from "./features/Description/DescriptionSection";
 import { HeaderSection } from "./features/Header/HeaderSection";
+import { PersistentVarsSection } from "./features/PersistentVars/PersistentVarsSection";
+import { usePersistentVars } from "./features/PersistentVars/usePersistentVars";
 import { executeNodeStream } from "../services/api";
 
 const DEFAULT_SCOPE_CODE = `# {{Node_Blocks}} will be replaced with the inner subgraph's code.
@@ -44,6 +46,10 @@ export const executor = {
       scopeFlowName: data.scopeFlowName || "",
       includeInResults: data.includeInResults !== false,
       persistentLocals: data.persistentLocals === true,
+      persistentVars: (data.persistentVars || []).map((v) => ({
+        name: v.name,
+        default: v.default || "",
+      })),
     };
   },
   serializeConfig(node) {
@@ -64,6 +70,10 @@ export const executor = {
       scopeFlowName: data.scopeFlowName || "",
       includeInResults: data.includeInResults !== false,
       persistentLocals: data.persistentLocals === true,
+      persistentVars: (data.persistentVars || []).map((v) => ({
+        name: v.name,
+        default: v.default || "",
+      })),
     };
   },
   deserializeConfig(config) {
@@ -83,6 +93,10 @@ export const executor = {
       scopeFlowName: config.scopeFlowName || "",
       includeInResults: config.includeInResults !== false,
       persistentLocals: config.persistentLocals === true,
+      persistentVars: (config.persistentVars || []).map((v) => ({
+        name: v.name,
+        default: v.default || "",
+      })),
     };
   },
   execute(nodeId, nodeType, nodeLabel, inputs, config, onStdout) {
@@ -109,14 +123,15 @@ export default function ScopeNode({ data, selected }) {
   const { includeInResults, persistentLocals, openSettings } = useNodeSettings(data, [
     {
       id: "persistentLocals",
-      label: "Persistent Locals",
-      description: "Keep local variables alive across invocations (use _scope_state to persist data)",
+      label: "Persistent State",
+      description: "Keep local variables alive across invocations",
       value: data.persistentLocals === true,
       onChange: (val) => data.onUpdate?.({ persistentLocals: val }),
     },
   ]);
   const inputs = useVariableInputs(data);
   const outputs = useDynamicOutputs(data);
+  const persistentState = usePersistentVars(data);
 
   const scopeCode = data.code || DEFAULT_SCOPE_CODE;
   const scopeFlowId = data.scopeFlowId || "";
@@ -179,6 +194,10 @@ export default function ScopeNode({ data, selected }) {
 
         <VariableInputHandles {...inputs} accentColor="blue" />
         <DynamicOutputHandles {...outputs} accentColor="blue" />
+
+        {persistentLocals && (
+          <PersistentVarsSection {...persistentState} />
+        )}
 
         {/* Inner Flow selector */}
         <div className="node-feature-section">

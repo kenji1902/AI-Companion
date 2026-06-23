@@ -34,6 +34,7 @@ class ScopeEmitter(BaseEmitter):
         output_defs = config.get("outputs", {})
         node_label = node.get("data", {}).get("label", "Scope")
         persistent_locals = config.get("persistentLocals", False)
+        persistent_vars = config.get("persistentVars", [])
 
         # The compiler injects the inner subgraph's emitted code into config
         inner_code_str = config.get("_inner_code", "")
@@ -112,14 +113,62 @@ class ScopeEmitter(BaseEmitter):
                     _live_report_lines.append(
                         f"_callbacks.get('on_node_result', lambda _: None)(results['{node_id}'])"
                     )
+                # Build persistent var save code (injected inside the loop)
+                _pv_save_code_inner = ""
+                if persistent_vars:
+                    _pv_save_lines = ["# Auto: save persistent state"]
+                    for _pv in persistent_vars:
+                        _pv_name = _pv.get("name", "")
+                        if not _pv_name:
+                            continue
+                        _pv_save_lines.append(
+                            f"_scope_state['{_pv_name}'] = {_pv_name}"
+                        )
+                    _pv_save_inner_raw = "\n".join(_pv_save_lines)
+                    _pv_save_code_inner = "\n" + "\n".join(
+                        (indent + line) if line.strip() else line
+                        for line in _pv_save_inner_raw.split("\n")
+                    )
+
                 _live_report_code = "\n" + "\n".join(
                     (indent + line) if line.strip() else line
                     for line in _live_report_lines
                 ) if _live_report_lines else ""
-                full_code = before + indented_inner + _live_report_code + after
+                full_code = before + indented_inner + _live_report_code + _pv_save_code_inner + after
             else:
                 # Only found in comments — don't replace, use code as-is
                 full_code = user_code
+
+        # Step 4: Inject persistent state variable init code at the top,
+        # and save-back code at the bottom (catch for non-loop scopes).
+        if persistent_vars:
+            _pv_init_lines = ["# Auto: persistent state variables"]
+            _pv_save_lines = ["# Auto: save persistent state"]
+            for _pv in persistent_vars:
+                _pv_name = _pv.get("name", "")
+                _pv_default = _pv.get("default", "")
+                if not _pv_name:
+                    continue
+                _pv_init_lines.append(
+                    f"if '{_pv_name}' not in _scope_state:"
+                )
+                # Use raw default as a Python expression, so values like
+                # "bytearray()", "0", "[]", "{}" work as actual Python code.
+                # An empty string default becomes "" (empty string literal).
+                _pv_default_expr = _pv_default if _pv_default else '""'
+                _pv_init_lines.append(
+                    f"    _scope_state['{_pv_name}'] = {_pv_default_expr}"
+                )
+                _pv_init_lines.append(
+                    f"{_pv_name} = _scope_state['{_pv_name}']"
+                )
+                _pv_init_lines.append("")
+                _pv_save_lines.append(
+                    f"_scope_state['{_pv_name}'] = {_pv_name}"
+                )
+            _pv_init_code = "\n".join(_pv_init_lines)
+            _pv_save_code = "\n" + "\n".join(_pv_save_lines)
+            full_code = _pv_init_code + "\n" + full_code + _pv_save_code
 
         # Step 5: Call _scope_exec with the combined code
         # (_scope_outputs, _scope_stdout, _scope_error) = _scope_exec(
