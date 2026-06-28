@@ -51,8 +51,9 @@ def _build_combined_code(user_code: str, inner_code_str: str,
         tree = ast.parse(modified_code)
 
         class PlaceholderReplacer(ast.NodeTransformer):
-            def visit_Name(self, node):
-                if node.id == _AST_PLACEHOLDER:
+            def visit_Expr(self, node):
+                # Check if this Expr node wraps the placeholder Name
+                if isinstance(node.value, ast.Name) and node.value.id == _AST_PLACEHOLDER:
                     indent = " " * node.col_offset if node.col_offset else ""
                     indented = "\n".join(
                         (indent + line) if line.strip() else line
@@ -90,8 +91,10 @@ def _build_combined_code(user_code: str, inner_code_str: str,
                         )
                     injected = indented + live_extra + pv_extra
                     injected_ast = ast.parse(injected)
-                    return injected_ast.body  # Return list of statements
-                return node
+                    # Return the list of statements (NodeTransformer spreads
+                    # lists returned from visit_Expr into the parent body).
+                    return injected_ast.body
+                return self.generic_visit(node)
 
         replacer = PlaceholderReplacer()
         new_tree = replacer.visit(tree)
