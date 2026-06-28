@@ -13,3 +13,8 @@ flow.json.tmp
 node-server/data/
 
 
+# Compiled Cache
+compiled_cache/
+
+# test Scripts
+tests/

@@ -14,6 +14,7 @@ from .emitter_utils import (
     store_result,
     on_node_result_call,
 )
+from .emitters.context import EmitContext
 
 
 def wrap_node_execution(node_id: str, node_type: str, node: dict,
@@ -24,13 +25,15 @@ def wrap_node_execution(node_id: str, node_type: str, node: dict,
                         function_handle_map=None,
                         regular_schemas_map=None,
                         voice_config=None,
-                        skip_cache=False) -> list:
+                        skip_cache=False,
+                        retry_count=0, retry_delay=1000) -> list:
     """
     Build AST statements for executing a single node, including:
       - Cache check (if already in results, skip execution — omitted when skip_cache=True)
       - on_node_start callback
       - Emitter code (resolves inputs, runs node logic)
       - Store result + on_node_result callback
+      - Retry logic (if retry_count > 0, wraps emitter in retry loop)
     
     If function_handles is provided, passes it to the emitter so it can
     emit inline upstream function node execution code.
@@ -54,11 +57,28 @@ def wrap_node_execution(node_id: str, node_type: str, node: dict,
         voice_config: Optional dict with TTS config for voice-enabled nodes
         skip_cache: When True, omit the cache check (for scope-inner nodes
                      that need to re-execute on each loop iteration)
+        retry_count: Number of retries on failure (default 0 = no retries)
+        retry_delay: Delay between retries in ms (default 1000)
     
     Returns:
         list[ast.stmt]: Complete AST for executing this node
     """
     stmts = []
+
+    # Execution timing: record start time
+    # _start_time = time.time()
+    start_time_assign = ast.Assign(
+        targets=[ast.Name(id="_start_time", ctx=ast.Store())],
+        value=ast.Call(
+            func=ast.Attribute(
+                value=ast.Name(id="time", ctx=ast.Load()),
+                attr="time",
+                ctx=ast.Load(),
+            ),
+            args=[],
+            keywords=[],
+        ),
+    )
 
     # on_node_start callback: only fire if node_id not already in results (dedup)
     on_start_call = ast.If(
@@ -100,26 +120,63 @@ def wrap_node_execution(node_id: str, node_type: str, node: dict,
         orelse=[],
     )
 
+    # Helper: build execution timing assignment
+    # _execution_ms = round((time.time() - _start_time) * 1000)
+    exec_timing_assign = ast.Assign(
+        targets=[
+            ast.Subscript(
+                value=ast.Subscript(
+                    value=ast.Name(id="results", ctx=ast.Load()),
+                    slice=ast.Constant(node_id),
+                    ctx=ast.Load(),
+                ),
+                slice=ast.Constant("_execution_ms"),
+                ctx=ast.Store(),
+            )
+        ],
+        value=ast.Call(
+            func=ast.Name(id="round", ctx=ast.Load()),
+            args=[
+                ast.BinOp(
+                    left=ast.BinOp(
+                        left=ast.Call(
+                            func=ast.Attribute(
+                                value=ast.Name(id="time", ctx=ast.Load()),
+                                attr="time",
+                                ctx=ast.Load(),
+                            ),
+                            args=[],
+                            keywords=[],
+                        ),
+                        op=ast.Sub(),
+                        right=ast.Name(id="_start_time", ctx=ast.Load()),
+                    ),
+                    op=ast.Mult(),
+                    right=ast.Constant(1000),
+                ),
+            ],
+            keywords=[],
+        ),
+    )
+
     if skip_cache:
         # No cache check — execute every time (for scope-inner loop re-execution)
-        exec_body = [on_start_call]
+        exec_body = [start_time_assign, on_start_call]
         if emitter:
-            emit_kwargs = {}
-            if function_handles is not None:
-                emit_kwargs['function_handles'] = function_handles
-            if node_map is not None:
-                emit_kwargs['node_map'] = node_map
-            if fn_schemas_map is not None:
-                emit_kwargs['fn_schemas_map'] = fn_schemas_map
-            if async_output_map is not None:
-                emit_kwargs['async_output_map'] = async_output_map
-            if function_handle_map is not None:
-                emit_kwargs['function_handle_map'] = function_handle_map
-            if regular_schemas_map is not None:
-                emit_kwargs['regular_schemas_map'] = regular_schemas_map
-            if voice_config is not None:
-                emit_kwargs['voice_config'] = voice_config
-            exec_body.extend(emitter.emit(node_id, node, input_schemas, config, **emit_kwargs))
+            ctx = EmitContext(
+                node_id=node_id, node=node, inputs_schema=input_schemas,
+                config=config, node_map=node_map,
+                function_handles=function_handles,
+                fn_schemas_map=fn_schemas_map,
+                async_output_map=async_output_map,
+                function_handle_map=function_handle_map,
+                regular_schemas_map=regular_schemas_map,
+                voice_config=voice_config,
+                retry_count=retry_count, retry_delay=retry_delay,
+                skip_cache=True,
+            )
+            exec_body.extend(emitter.emit(ctx))
+            exec_body.append(exec_timing_assign)
         else:
             exec_body.append(
                 ast.Assign(
@@ -151,27 +208,122 @@ def wrap_node_execution(node_id: str, node_type: str, node: dict,
 
         # Emitter logic goes in the else branch of cache check
         if emitter:
-            # Build emit kwargs, passing voice_config if available
-            emit_kwargs = {}
-            if function_handles is not None:
-                emit_kwargs['function_handles'] = function_handles
-            if node_map is not None:
-                emit_kwargs['node_map'] = node_map
-            if fn_schemas_map is not None:
-                emit_kwargs['fn_schemas_map'] = fn_schemas_map
-            if async_output_map is not None:
-                emit_kwargs['async_output_map'] = async_output_map
-            if function_handle_map is not None:
-                emit_kwargs['function_handle_map'] = function_handle_map
-            if regular_schemas_map is not None:
-                emit_kwargs['regular_schemas_map'] = regular_schemas_map
-            if voice_config is not None:
-                emit_kwargs['voice_config'] = voice_config
+            _emit_ctx = EmitContext(
+                node_id=node_id, node=node, inputs_schema=input_schemas,
+                config=config, node_map=node_map,
+                function_handles=function_handles,
+                fn_schemas_map=fn_schemas_map,
+                async_output_map=async_output_map,
+                function_handle_map=function_handle_map,
+                regular_schemas_map=regular_schemas_map,
+                voice_config=voice_config,
+                retry_count=retry_count, retry_delay=retry_delay,
+            )
+            emitted = emitter.emit(_emit_ctx)
 
-            emitted = emitter.emit(node_id, node, input_schemas, config, **emit_kwargs)
-            cache_check.orelse = [on_start_call] + emitted
+            # Wrap in retry loop if retry_count > 0
+            if retry_count > 0:
+                # Build: for _attempt in range(1 + retry_count):
+                #   try: ...emitted... ; break
+                #   except Exception as _e:
+                #     if _attempt == retry_count: raise
+                #     _on_retry callback if available
+                #     time.sleep(retry_delay / 1000)
+                retry_body = []
+                # try body: emitted + break
+                try_body_retry = list(emitted) + [
+                    ast.Break()
+                ]
+                # except Exception as _e:
+                except_handler = ast.ExceptHandler(
+                    type=ast.Name(id="Exception", ctx=ast.Load()),
+                    name="_e",
+                    body=[
+                        # if _attempt == retry_count: raise
+                        ast.If(
+                            test=ast.Compare(
+                                left=ast.Name(id="_attempt", ctx=ast.Load()),
+                                ops=[ast.Eq()],
+                                comparators=[ast.Constant(retry_count)],
+                            ),
+                            body=[ast.Raise(exc=ast.Name(id="_e", ctx=ast.Load()), cause=None)],
+                            orelse=[
+                                # on_node_retry callback
+                                ast.If(
+                                    test=ast.Call(
+                                        func=ast.Attribute(
+                                            value=ast.Name(id="_callbacks", ctx=ast.Load()),
+                                            attr="get",
+                                            ctx=ast.Load(),
+                                        ),
+                                        args=[ast.Constant("on_node_retry")],
+                                        keywords=[],
+                                    ),
+                                    body=[
+                                        ast.Expr(
+                                            value=ast.Call(
+                                                func=ast.Subscript(
+                                                    value=ast.Name(id="_callbacks", ctx=ast.Load()),
+                                                    slice=ast.Constant("on_node_retry"),
+                                                    ctx=ast.Load(),
+                                                ),
+                                                args=[
+                                                    ast.Constant(node_id),
+                                                    ast.Name(id="_attempt", ctx=ast.Load()),
+                                                    ast.Constant(retry_count),
+                                                ],
+                                                keywords=[],
+                                            ),
+                                        ),
+                                    ],
+                                    orelse=[],
+                                ),
+                                # time.sleep(retry_delay / 1000)
+                                ast.Expr(
+                                    value=ast.Call(
+                                        func=ast.Attribute(
+                                            value=ast.Name(id="time", ctx=ast.Load()),
+                                            attr="sleep",
+                                            ctx=ast.Load(),
+                                        ),
+                                        args=[
+                                            ast.BinOp(
+                                                left=ast.Constant(retry_delay),
+                                                op=ast.Div(),
+                                                right=ast.Constant(1000),
+                                            )
+                                        ],
+                                        keywords=[],
+                                    ),
+                                ),
+                            ],
+                        ),
+                    ],
+                )
+                retry_body.append(
+                    ast.Try(
+                        body=try_body_retry,
+                        handlers=[except_handler],
+                        orelse=[],
+                        finalbody=[],
+                    )
+                )
+                retry_loop = ast.For(
+                    target=ast.Name(id="_attempt", ctx=ast.Store()),
+                    iter=ast.Call(
+                        func=ast.Name(id="range", ctx=ast.Load()),
+                        args=[ast.Constant(1 + retry_count)],
+                        keywords=[],
+                    ),
+                    body=retry_body,
+                    orelse=[],
+                )
+                cache_check.orelse = [start_time_assign, on_start_call, retry_loop, exec_timing_assign]
+            else:
+                cache_check.orelse = [start_time_assign, on_start_call] + emitted + [exec_timing_assign]
         else:
             cache_check.orelse = [
+                start_time_assign,
                 on_start_call,
                 ast.Assign(
                     targets=[

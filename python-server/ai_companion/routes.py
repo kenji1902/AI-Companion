@@ -165,6 +165,9 @@ async def api_run_flow(request: Request):
         def run_compiled_thread():
             """Execute the compiled script in a background thread."""
             nonlocal flow_ns
+            # Create a stop_event for cancellation
+            _stop_event = threading.Event()
+            flow_ns["_stop_event"] = _stop_event
             try:
                 exec(script, flow_ns)
                 flow_ns["compiled_flow"](
@@ -175,6 +178,7 @@ async def api_run_flow(request: Request):
                         "on_node_stdout": on_node_stdout,
                         "on_node_tts": on_node_tts,
                     },
+                    stop_event=_stop_event,
                 )
             except Exception as e:
                 event_queue.put({"type": "error", "data": {"error": str(e)}})
@@ -211,8 +215,12 @@ async def api_run_flow(request: Request):
                 await asyncio.sleep(0.01)  # small sleep to yield to event loop
         except asyncio.CancelledError:
             # Client disconnected — stop the persistent flow
+            # Set the module-level _flow_stop_event to signal all running threads
             if "_flow_stop_event" in flow_ns:
                 flow_ns["_flow_stop_event"].set()
+            # Also set the stop_event passed to compiled_flow() if it exists
+            if "_stop_event" in flow_ns:
+                flow_ns["_stop_event"].set()
 
     return StreamingResponse(
         event_stream(),

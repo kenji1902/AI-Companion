@@ -1,13 +1,18 @@
 """
 Join node emitter.
 Emits AST statements that run Python merge code with all upstream branch outputs.
+Uses the AST builder API for concise, readable code.
 """
 
 import ast
 from .base import BaseEmitter
+from .context import EmitContext
+from ..compiler_helpers.ast_builder import (
+    assign, call, subsc, subsc_store, dict_lit, if_not_in, compare,
+    name, constant, lambda_def, tuple_lit,
+)
 from ..emitter_utils import (
     resolve_inputs_stmts,
-    make_result_dict,
     store_result,
     on_node_result_call,
 )
@@ -16,114 +21,65 @@ from ..emitter_utils import (
 class JoinEmitter(BaseEmitter):
     node_type = "joinNode"
 
-    def emit(self, node_id: str, node: dict, inputs_schema: list, config: dict,
-             function_handles=None, node_map=None, fn_schemas_map=None,
-             async_output_map=None, function_handle_map=None,
-             regular_schemas_map=None, voice_config=None) -> list:
-        user_code = config.get("code", "")
-        var_defs = config.get("inputs", {})
-        output_defs = config.get("outputs", {})
-        node_label = node.get("data", {}).get("label", "Join")
+    def emit(self, ctx: EmitContext) -> list:
+        user_code = ctx.config.get("code", "")
+        var_defs = ctx.config.get("inputs", {})
+        output_defs = ctx.config.get("outputs", {})
+        node_label = ctx.node.get("data", {}).get("label", "Join")
 
         stmts = []
-        stmts.extend(resolve_inputs_stmts(node_id, inputs_schema))
+        stmts.extend(resolve_inputs_stmts(ctx.node_id, ctx.inputs_schema))
 
         # Apply defaults
         for varname, vardef in var_defs.items():
             default_val = vardef.get("default", "")
-            stmts.append(
-                ast.If(
-                    test=ast.Compare(
-                        left=ast.Constant(varname),
-                        ops=[ast.NotIn()],
-                        comparators=[ast.Name(id="_inputs", ctx=ast.Load())],
-                    ),
-                    body=[
-                        ast.Assign(
-                            targets=[
-                                ast.Subscript(
-                                    value=ast.Name(id="_inputs", ctx=ast.Load()),
-                                    slice=ast.Constant(varname),
-                                    ctx=ast.Store(),
-                                )
-                            ],
-                            value=ast.Constant(default_val),
-                        )
-                    ],
-                    orelse=[],
-                )
-            )
+            stmts.append(if_not_in(
+                constant(varname), name("_inputs"),
+                [assign(
+                    [subsc_store(name("_inputs"), constant(varname))],
+                    constant(default_val),
+                )],
+            ))
+
+        # Build on_stdout lambda
+        on_stdout = lambda_def(["line"], call(
+            subsc("_callbacks", "on_node_stdout"),
+            ctx.node_id, name("line"),
+        )) if user_code else constant(None)
+
+        # Build output defs dict
+        if output_defs:
+            output_defs_dict = dict_lit({
+                k: dict_lit({"type": v.get("type", "string")})
+                for k, v in output_defs.items()
+            })
+        else:
+            output_defs_dict = constant(None)
 
         # Use the same _transform_exec helper for join code execution
-        stmts.append(
-            ast.Assign(
-                targets=[
-                    ast.Tuple(
-                        elts=[
-                            ast.Name(id="_outputs", ctx=ast.Store()),
-                            ast.Name(id="_stdout_text", ctx=ast.Store()),
-                            ast.Name(id="_error", ctx=ast.Store()),
-                        ],
-                        ctx=ast.Store(),
-                    )
-                ],
-                value=ast.Call(
-                    func=ast.Name(id="_transform_exec", ctx=ast.Load()),
-                    args=[
-                        ast.Constant(user_code),
-                        ast.Name(id="_inputs", ctx=ast.Load()),
-                        ast.Dict(
-                            keys=[ast.Constant(k) for k in output_defs],
-                            values=[ast.Dict(
-                                keys=[ast.Constant("type")],
-                                values=[ast.Constant(v.get("type", "string"))],
-                            ) for v in output_defs.values()],
-                        ) if output_defs else ast.Constant(None),
-                    ],
-                    keywords=[
-                        ast.keyword(
-                            arg="_on_stdout",
-                            value=ast.Lambda(
-                                args=ast.arguments(
-                                    posonlyargs=[],
-                                    args=[ast.arg(arg="line")],
-                                    vararg=None,
-                                    kwonlyargs=[],
-                                    kw_defaults=[],
-                                    kwarg=None,
-                                    defaults=[],
-                                ),
-                                body=ast.Call(
-                                    func=ast.Subscript(
-                                        value=ast.Name(id="_callbacks", ctx=ast.Load()),
-                                        slice=ast.Constant("on_node_stdout"),
-                                        ctx=ast.Load(),
-                                    ),
-                                    args=[ast.Constant(node_id), ast.Name(id="line", ctx=ast.Load())],
-                                    keywords=[],
-                                ),
-                            ),
-                        ) if user_code else ast.Constant(None),
-                    ],
-                ),
-            )
-        )
+        stmts.append(assign(
+            ["_outputs", "_stdout_text", "_error"],
+            call("_transform_exec",
+                 constant(user_code), name("_inputs"),
+                 output_defs_dict, on_stdout),
+            unpack=True,
+        ))
 
-        result_dict = make_result_dict(
-            node_id, "joinNode", node_label,
-            outputs_expr=ast.Name(id="_outputs", ctx=ast.Load()),
-            log_expr=ast.Dict(
-                keys=[ast.Constant("code"), ast.Constant("stdout"), ast.Constant("result")],
-                values=[
-                    ast.Constant(user_code),
-                    ast.Name(id="_stdout_text", ctx=ast.Load()),
-                    ast.Name(id="_outputs", ctx=ast.Load()),
-                ],
-            ),
-            error_expr=ast.Name(id="_error", ctx=ast.Load()),
-        )
-        stmts.append(store_result(node_id, result_dict))
-        stmts.append(on_node_result_call(node_id))
+        # results["id"] = { ... }
+        result_dict = dict_lit({
+            "node_id": ctx.node_id,
+            "node_type": "joinNode",
+            "node_label": node_label,
+            "outputs": name("_outputs"),
+            "execution_log": dict_lit({
+                "code": user_code,
+                "stdout": name("_stdout_text"),
+                "result": name("_outputs"),
+            }),
+            "error": name("_error"),
+        })
+        stmts.append(store_result(ctx.node_id, result_dict))
+        stmts.append(on_node_result_call(ctx.node_id))
 
         return stmts
 

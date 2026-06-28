@@ -20,6 +20,7 @@ The key pattern emitted:
 
 import ast
 from .emitter_utils import resolve_inputs_stmts, make_result_dict, store_result
+from .exceptions import CircularDependencyError
 
 
 FN_PREFIX = "fn-"
@@ -28,7 +29,8 @@ ASYNC_OUTPUT_HANDLE = "output-async"
 
 def emit_fn_dependency_block(source_id, fn_name, is_async,
                               node_map, fn_schemas_map, async_output_map,
-                              function_handle_map=None):
+                              function_handle_map=None,
+                              _resolving_chain=None):
     """Emit AST statements for on-demand execution of a function dependency.
 
     The emitted code:
@@ -52,11 +54,26 @@ def emit_fn_dependency_block(source_id, fn_name, is_async,
         async_output_map: map of node_id -> True if node has async output
         function_handle_map: map of node_id -> [(src_id, fn_name, is_async)]
             Used for recursive fn-handle resolution
+        _resolving_chain: Internal — set of node IDs currently being resolved
+                          in this recursive chain, used for cycle detection.
 
     Returns:
         list[ast.stmt]: The AST statements
+
+    Raises:
+        CircularDependencyError: If a circular fn-handle dependency is detected.
     """
     from .emitters import get_emitter
+    
+    # ── Cycle detection ──
+    if _resolving_chain is None:
+        _resolving_chain = set()
+    if source_id in _resolving_chain:
+        chain_desc = " → ".join(list(_resolving_chain) + [source_id])
+        raise CircularDependencyError(
+            f"Circular fn-handle dependency detected: {chain_desc}"
+        )
+    _resolving_chain = _resolving_chain | {source_id}
     
     entry = node_map.get(source_id)
     if not entry:
@@ -97,6 +114,7 @@ def emit_fn_dependency_block(source_id, fn_name, is_async,
             sub_source_id, sub_fn_name, sub_is_async,
             node_map, fn_schemas_map, async_output_map,
             function_handle_map=function_handle_map,
+            _resolving_chain=_resolving_chain,
         )
         exec_body.extend(sub_stmts)
 
@@ -238,10 +256,17 @@ def emit_fn_dependency_block(source_id, fn_name, is_async,
                 )
             )
     elif source_emitter:
-        # Non-transform node: use its emitter, but let the caller handle caching
-        emitted_source = source_emitter.emit(
-            source_id, source_node, source_regular_schemas, source_config,
+        # Non-transform node: use its emitter with EmitContext
+        from .emitters.context import EmitContext
+        _fn_emit_ctx = EmitContext(
+            node_id=source_id, node=source_node,
+            inputs_schema=source_regular_schemas,
+            config=source_config, node_map=node_map,
+            fn_schemas_map=fn_schemas_map,
+            async_output_map=async_output_map,
+            function_handle_map=function_handle_map,
         )
+        emitted_source = source_emitter.emit(_fn_emit_ctx)
         exec_body.extend(emitted_source)
     else:
         # Unknown node type: skip gracefully

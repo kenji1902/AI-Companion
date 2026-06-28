@@ -28,15 +28,17 @@ Generated code pattern (module-level):
 
 import ast
 from .base import BaseEmitter
+from .context import EmitContext
+from ..compiler_helpers.ast_builder import (
+    assign, call, subsc, subsc_store, dict_lit,
+    name, constant, getattr_chain, for_loop,
+)
 
 
 class CollectorEmitter(BaseEmitter):
     node_type = "collectorNode"
 
-    def emit(self, node_id: str, node: dict, inputs_schema: list, config: dict,
-             function_handles=None, node_map=None, fn_schemas_map=None,
-             async_output_map=None, function_handle_map=None,
-             regular_schemas_map=None, voice_config=None) -> list:
+    def emit(self, ctx: EmitContext) -> list:
         """
         Emit the collector infrastructure.
         
@@ -47,59 +49,30 @@ class CollectorEmitter(BaseEmitter):
         
         These are emitted as module-level statements by the compiler.
         """
-        node_label = node.get("data", {}).get("label", "Collector")
-        tick_interval = config.get("tickInterval", 0.5)
+        node_label = ctx.node.get("data", {}).get("label", "Collector")
+        tick_interval = ctx.config.get("tickInterval", 0.5)
         # Frontend sends milliseconds, time.sleep() expects seconds
         if isinstance(tick_interval, (int, float)) and tick_interval > 10:
             tick_interval = tick_interval / 1000.0
-        auto_run = config.get("autoRun", True)
+        auto_run = ctx.config.get("autoRun", True)
         
         stmts = []
         
         # _collector_lock = threading.Lock()
-        stmts.append(
-            ast.Assign(
-                targets=[ast.Name(id="_collector_lock", ctx=ast.Store())],
-                value=ast.Call(
-                    func=ast.Attribute(
-                        value=ast.Name(id="threading", ctx=ast.Load()),
-                        attr="Lock",
-                        ctx=ast.Load(),
-                    ),
-                    args=[],
-                    keywords=[],
-                ),
-            )
-        )
+        stmts.append(assign("_collector_lock",
+                            call(getattr_chain("threading", "Lock"))))
         
         # _collector_data = {}
-        stmts.append(
-            ast.Assign(
-                targets=[ast.Name(id="_collector_data", ctx=ast.Store())],
-                value=ast.Dict(keys=[], values=[]),
-            )
-        )
+        stmts.append(assign("_collector_data", ast.Dict(keys=[], values=[])))
         
-        # _flow_stop_event = threading.Event()  — used by compiled_flow to block until stop
-        stmts.append(
-            ast.Assign(
-                targets=[ast.Name(id="_flow_stop_event", ctx=ast.Store())],
-                value=ast.Call(
-                    func=ast.Attribute(
-                        value=ast.Name(id="threading", ctx=ast.Load()),
-                        attr="Event",
-                        ctx=ast.Load(),
-                    ),
-                    args=[],
-                    keywords=[],
-                ),
-            )
-        )
+        # _flow_stop_event = threading.Event()
+        stmts.append(assign("_flow_stop_event",
+                            call(getattr_chain("threading", "Event"))))
         
         # Generate push functions for each input handle
         # Use src_key (the source handle from the upstream node) to name the push function,
         # so it matches what the InputNode's source worker emits.
-        for src_id, src_key, target_key, is_fallback in inputs_schema:
+        for src_id, src_key, target_key, is_fallback in ctx.inputs_schema:
             if is_fallback:
                 continue
             # Determine the source name from the source handle (e.g., "mic_1" → "mic_1")
@@ -116,31 +89,20 @@ class CollectorEmitter(BaseEmitter):
                 args=ast.arguments(
                     posonlyargs=[],
                     args=[ast.arg(arg="value", annotation=None)],
-                    vararg=None,
-                    kwonlyargs=[],
-                    kw_defaults=[],
-                    kwarg=None,
-                    defaults=[],
+                    vararg=None, kwonlyargs=[],
+                    kw_defaults=[], kwarg=None, defaults=[],
                 ),
                 body=[
                     ast.With(
                         items=[
                             ast.withitem(
-                                context_expr=ast.Name(id="_collector_lock", ctx=ast.Load()),
+                                context_expr=name("_collector_lock"),
                                 optional_vars=None,
                             )
                         ],
                         body=[
-                            ast.Assign(
-                                targets=[
-                                    ast.Subscript(
-                                        value=ast.Name(id="_collector_data", ctx=ast.Store()),
-                                        slice=ast.Constant(store_key),
-                                        ctx=ast.Store(),
-                                    )
-                                ],
-                                value=ast.Name(id="value", ctx=ast.Load()),
-                            )
+                            assign(subsc_store(name("_collector_data"), constant(store_key)),
+                                   name("value")),
                         ],
                     )
                 ],
@@ -148,6 +110,10 @@ class CollectorEmitter(BaseEmitter):
                 returns=None,
             )
             stmts.append(push_func)
+        
+        # _dag_running = threading.Event()
+        stmts.append(assign("_dag_running",
+                            call(getattr_chain("threading", "Event"))))
         
         # Generate the collector start function
         # def _collector_start(tick_interval, running, callbacks, results, collector_id, clear_ids, auto_run):
@@ -157,8 +123,17 @@ class CollectorEmitter(BaseEmitter):
         #             if bundle:
         #                 results["NODE_ID"] = {"outputs": {"output": bundle}}
         #                 if auto_run:
-        #                     for cid in clear_ids: results.pop(cid, None)
-        #                     compiled_flow(results, callbacks)
+        #                     # DAG overlap protection (skip mode)
+        #                     if _dag_running.is_set():
+        #                         # Previous DAG still running — skip this tick
+        #                         pass
+        #                     else:
+        #                         _dag_running.set()
+        #                         for cid in clear_ids: results.pop(cid, None)
+        #                         try:
+        #                             compiled_flow(results, callbacks)
+        #                         finally:
+        #                             _dag_running.clear()
         #             time.sleep(tick_interval)
         
         worker_func = ast.FunctionDef(
@@ -183,165 +158,81 @@ class CollectorEmitter(BaseEmitter):
                     test=ast.BoolOp(
                         op=ast.And(),
                         values=[
-                            ast.Name(id="running", ctx=ast.Load()),
+                            name("running"),
                             ast.UnaryOp(
                                 op=ast.Not(),
-                                operand=ast.Call(
-                                    func=ast.Attribute(
-                                        value=ast.Name(id="_flow_stop_event", ctx=ast.Load()),
-                                        attr="is_set",
-                                        ctx=ast.Load(),
-                                    ),
-                                    args=[],
-                                    keywords=[],
-                                ),
+                                operand=call(getattr_chain("_flow_stop_event", "is_set")),
                             ),
                         ],
                     ),
                     body=[
-                        # bundle = _collector_snapshot(_collector_lock, _collector_data)
-                        ast.Assign(
-                            targets=[ast.Name(id="_bundle", ctx=ast.Store())],
-                            value=ast.Call(
-                                func=ast.Name(id="_collector_snapshot", ctx=ast.Load()),
-                                args=[
-                                    ast.Name(id="_collector_lock", ctx=ast.Load()),
-                                    ast.Name(id="_collector_data", ctx=ast.Load()),
-                                ],
-                                keywords=[],
-                            ),
-                        ),
-                        # Only run downstream DAG if the bundle has data (skip first
-                        # empty tick before source threads have pushed anything)
+                        assign("_bundle", call("_collector_snapshot",
+                                                 name("_collector_lock"), name("_collector_data"))),
                         ast.If(
-                            test=ast.Name(id="_bundle", ctx=ast.Load()),
+                            test=name("_bundle"),
                             body=[
                                 # Store bundle as collector's output in shared results dict
                                 # results[collector_id] = {"outputs": {"output": _bundle}, ...}
-                        ast.Assign(
-                            targets=[
-                                ast.Subscript(
-                                    value=ast.Name(id="results", ctx=ast.Store()),
-                                    slice=ast.Name(id="collector_id", ctx=ast.Load()),
-                                    ctx=ast.Store(),
-                                )
-                            ],
-                            value=ast.Dict(
-                                keys=[
-                                    ast.Constant("node_id"),
-                                    ast.Constant("node_type"),
-                                    ast.Constant("outputs"),
-                                ],
-                                values=[
-                                    ast.Name(id="collector_id", ctx=ast.Load()),
-                                    ast.Constant("collectorNode"),
-                                    ast.Dict(
-                                        keys=[ast.Constant("output")],
-                                        values=[ast.Name(id="_bundle", ctx=ast.Load())],
-                                    ),
-                                ],
-                            ),
+                        assign(
+                            subsc_store(name("results"), name("collector_id")),
+                            dict_lit({
+                                "node_id": name("collector_id"),
+                                "node_type": "collectorNode",
+                                "outputs": dict_lit({"output": name("_bundle")}),
+                            }),
                         ),
-                        # Fire on_node_result for the collector itself
-                        # if callbacks.get("on_node_result"):
-                        #     callbacks["on_node_result"](results[collector_id])
+                        # Fire on_node_result if callback registered
                         ast.If(
-                            test=ast.Call(
-                                func=ast.Attribute(
-                                    value=ast.Name(id="callbacks", ctx=ast.Load()),
-                                    attr="get",
-                                    ctx=ast.Load(),
-                                ),
-                                args=[ast.Constant("on_node_result")],
-                                keywords=[],
-                            ),
+                            test=call(getattr_chain("callbacks", "get"), constant("on_node_result")),
                             body=[
-                                ast.Expr(
-                                    value=ast.Call(
-                                        func=ast.Subscript(
-                                            value=ast.Name(id="callbacks", ctx=ast.Load()),
-                                            slice=ast.Constant("on_node_result"),
-                                            ctx=ast.Load(),
-                                        ),
-                                        args=[
-                                            ast.Subscript(
-                                                value=ast.Name(id="results", ctx=ast.Load()),
-                                                slice=ast.Name(id="collector_id", ctx=ast.Load()),
-                                                ctx=ast.Load(),
-                                            ),
-                                        ],
-                                        keywords=[],
-                                    ),
-                                ),
+                                ast.Expr(value=call(
+                                    subsc("callbacks", "on_node_result"),
+                                    subsc(name("results"), name("collector_id")),
+                                )),
                             ],
                             orelse=[],
                         ),
-                        # Clear downstream node results so they re-execute with fresh data
+                        # DAG overlap protection (skip mode) + downstream execution
                         # Only when auto_run is enabled
                         ast.If(
                             test=ast.Name(id="auto_run", ctx=ast.Load()),
                             body=[
-                                # for _cid in clear_ids: results.pop(_cid, None)
-                                ast.For(
-                                    target=ast.Name(id="_cid", ctx=ast.Store()),
-                                    iter=ast.Name(id="clear_ids", ctx=ast.Load()),
-                                    body=[
-                                        ast.Expr(
-                                            value=ast.Call(
-                                                func=ast.Attribute(
-                                                    value=ast.Name(id="results", ctx=ast.Load()),
-                                                    attr="pop",
-                                                    ctx=ast.Load(),
-                                                ),
-                                                args=[ast.Name(id="_cid", ctx=ast.Load()), ast.Constant(None)],
-                                                keywords=[],
-                                            ),
+                                # if _dag_running.is_set(): skip this tick (overlap protection)
+                                ast.If(
+                                    test=call(getattr_chain("_dag_running", "is_set")),
+                                    body=[ast.Pass()],
+                                    orelse=[
+                                        ast.Expr(value=call(getattr_chain("_dag_running", "set"))),
+                                        # for cid in clear_ids: results.pop(cid, None)
+                                        for_loop("_cid", name("clear_ids"), [
+                                            ast.Expr(value=call(
+                                                getattr_chain("results", "pop"),
+                                                name("_cid"), constant(None),
+                                            )),
+                                        ]),
+                                        # try: threading.Thread(...).start() finally: _dag_running.clear()
+                                        ast.Try(
+                                            body=[
+                                                ast.Expr(value=call(
+                                                    getattr_chain(
+                                                        call(getattr_chain("threading", "Thread"),
+                                                             target=name("compiled_flow"),
+                                                             args=ast.Tuple(
+                                                                 elts=[name("results"), name("callbacks")],
+                                                                 ctx=ast.Load(),
+                                                             ),
+                                                             daemon=constant(True)),
+                                                        "start",
+                                                    ),
+                                                )),
+                                            ],
+                                            handlers=[],
+                                            orelse=[],
+                                            finalbody=[
+                                                ast.Expr(value=call(getattr_chain("_dag_running", "clear"))),
+                                            ],
                                         ),
                                     ],
-                                    orelse=[],
-                                ),
-                                # Run compiled_flow in a separate daemon thread so the
-                                # collector worker keeps ticking. Otherwise a downstream
-                                # scope node with a while True loop would block the
-                                # collector worker thread permanently, preventing new
-                                # data from being produced.
-                                ast.Expr(
-                                    value=ast.Call(
-                                        func=ast.Attribute(
-                                            value=ast.Call(
-                                                func=ast.Attribute(
-                                                    value=ast.Name(id="threading", ctx=ast.Load()),
-                                                    attr="Thread",
-                                                    ctx=ast.Load(),
-                                                ),
-                                                args=[],
-                                                keywords=[
-                                                    ast.keyword(
-                                                        arg="target",
-                                                        value=ast.Name(id="compiled_flow", ctx=ast.Load()),
-                                                    ),
-                                                    ast.keyword(
-                                                        arg="args",
-                                                        value=ast.Tuple(
-                                                            elts=[
-                                                                ast.Name(id="results", ctx=ast.Load()),
-                                                                ast.Name(id="callbacks", ctx=ast.Load()),
-                                                            ],
-                                                            ctx=ast.Load(),
-                                                        ),
-                                                    ),
-                                                    ast.keyword(
-                                                        arg="daemon",
-                                                        value=ast.Constant(True),
-                                                    ),
-                                                ],
-                                            ),
-                                            attr="start",
-                                            ctx=ast.Load(),
-                                        ),
-                                        args=[],
-                                        keywords=[],
-                                    ),
                                 ),
                             ],
                             orelse=[],
@@ -349,18 +240,9 @@ class CollectorEmitter(BaseEmitter):
                             ],  # end of if-body
                             orelse=[],
                         ),  # end of if _bundle:
-                        # time.sleep(tick_interval)
-                        ast.Expr(
-                            value=ast.Call(
-                                func=ast.Attribute(
-                                    value=ast.Name(id="time", ctx=ast.Load()),
-                                    attr="sleep",
-                                    ctx=ast.Load(),
-                                ),
-                                args=[ast.Name(id="tick_interval", ctx=ast.Load())],
-                                keywords=[],
-                            ),
-                        ),
+                        ast.Expr(value=call(
+                            getattr_chain("time", "sleep"), name("tick_interval"),
+                        )),
                     ],
                     orelse=[],
                 ),
@@ -374,48 +256,32 @@ class CollectorEmitter(BaseEmitter):
             args=ast.arguments(
                 posonlyargs=[],
                 args=[
-                    ast.arg(arg="tick_interval", annotation=None),
-                    ast.arg(arg="running", annotation=None),
-                    ast.arg(arg="callbacks", annotation=None),
-                    ast.arg(arg="results", annotation=None),
-                    ast.arg(arg="collector_id", annotation=None),
-                    ast.arg(arg="clear_ids", annotation=None),
-                    ast.arg(arg="auto_run", annotation=None),
+                    ast.arg(arg="tick_interval"),
+                    ast.arg(arg="running"),
+                    ast.arg(arg="callbacks"),
+                    ast.arg(arg="results"),
+                    ast.arg(arg="collector_id"),
+                    ast.arg(arg="clear_ids"),
+                    ast.arg(arg="auto_run"),
                 ],
-                vararg=None,
-                kwonlyargs=[],
-                kw_defaults=[],
-                kwarg=None,
-                defaults=[ast.Constant(None), ast.Constant(None), ast.Constant(True)],
+                vararg=None, kwonlyargs=[],
+                kw_defaults=[], kwarg=None, defaults=[],
             ),
             body=[
                 worker_func,
-                # t = threading.Thread(target=_worker, args=(callbacks, results, collector_id), daemon=True)
-                ast.Assign(
-                    targets=[ast.Name(id="_t", ctx=ast.Store())],
-                    value=ast.Call(
-                        func=ast.Attribute(
-                            value=ast.Name(id="threading", ctx=ast.Load()),
-                            attr="Thread",
-                            ctx=ast.Load(),
-                        ),
-                        args=[],
-                        keywords=[
-                            ast.keyword(arg="target", value=ast.Name(id="_worker", ctx=ast.Load())),
-                            ast.keyword(arg="args", value=ast.Tuple(
-                                elts=[
-                                    ast.Name(id="callbacks", ctx=ast.Load()),
-                                    ast.Name(id="results", ctx=ast.Load()),
-                                    ast.Name(id="collector_id", ctx=ast.Load()),
-                                    ast.Name(id="clear_ids", ctx=ast.Load()),
-                                    ast.Name(id="auto_run", ctx=ast.Load()),
-                                ],
-                                ctx=ast.Load(),
-                            )),
-                            ast.keyword(arg="daemon", value=ast.Constant(True)),
+                assign("_t", call(
+                    getattr_chain("threading", "Thread"),
+                    target=name("_worker"),
+                    args=ast.Tuple(
+                        elts=[
+                            name("callbacks"), name("results"),
+                            name("collector_id"), name("clear_ids"),
+                            name("auto_run"),
                         ],
+                        ctx=ast.Load(),
                     ),
-                ),
+                    daemon=constant(True),
+                )),
                 # _t.start()
                 ast.Expr(
                     value=ast.Call(
@@ -438,48 +304,21 @@ class CollectorEmitter(BaseEmitter):
         
         return stmts
     
-    def emit_push_call(self, source_name: str, value_expr: ast.expr) -> ast.stmt:
+    def emit_push_call(self, source_name: str, value_expr) -> ast.stmt:
         """
         Emit a call to a collector push function.
-        
         Used by the InputEmitter to push source thread results.
-        
-        Args:
-            source_name: the source handle name (e.g., "source_mic")
-            value_expr: AST expression for the value to push
-        
-        Returns:
-            ast.Expr: _collector_push_SOURCE(value_expr)
         """
         func_name = f"_collector_push_{source_name}"
-        return ast.Expr(
-            value=ast.Call(
-                func=ast.Name(id=func_name, ctx=ast.Load()),
-                args=[value_expr],
-                keywords=[],
-            ),
-        )
+        return ast.Expr(value=call(name(func_name), value_expr))
     
     def emit_collector_start_call(self, tick_interval: float, collector_id: str, running_var: str = "_running") -> list:
-        """
-        Emit statements to start the collector timer thread inside compiled_flow.
-        
-        Returns:
-            list[ast.stmt]: 
-                _collector_start(TICK_INTERVAL, _running, _callbacks, results, COLLECTOR_ID)
-        """
+        """Emit statement to start the collector timer thread inside compiled_flow."""
         return [
-            ast.Expr(
-                value=ast.Call(
-                    func=ast.Name(id="_collector_start", ctx=ast.Load()),
-                    args=[
-                        ast.Constant(tick_interval),
-                        ast.Name(id=running_var, ctx=ast.Load()),
-                        ast.Name(id="_callbacks", ctx=ast.Load()),
-                        ast.Name(id="results", ctx=ast.Load()),
-                        ast.Constant(collector_id),
-                    ],
-                    keywords=[],
-                ),
-            ),
+            ast.Expr(value=call(
+                "_collector_start",
+                constant(tick_interval),
+                name(running_var), name("_callbacks"), name("results"),
+                constant(collector_id),
+            )),
         ]

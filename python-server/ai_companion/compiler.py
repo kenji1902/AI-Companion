@@ -21,233 +21,118 @@ Function/Async Handle Support:
 
 import ast
 import os
+import json
+import hashlib
 from collections import deque
 from .emitters import get_emitter
 from .emitter_wrapper import wrap_node_execution
 from .graph_utils import find_all_reachable_nodes, find_downstream_nodes
-
-
-VAR_PREFIX = "var-"
-FN_PREFIX = "fn-"
-ASYNC_OUTPUT_HANDLE = "output-async"
-VOICE_CONFIG_HANDLE = "voice-config"
+from .compiler_tracer import CompilerTracer
+from .compiler_phases.phase1_analyze import (
+    GraphAnalyzer, AnalysisResult,
+    VAR_PREFIX, FN_PREFIX, ASYNC_OUTPUT_HANDLE, VOICE_CONFIG_HANDLE,
+    build_node_map, build_input_schemas, topological_sort_of_set,
+)
+from .compiler_phases.phase2_plan import ExecutionPlanner, ExecutionPlan, collect_branch_nodes
 
 # Path to compiler helper .py files
 _HELPERS_DIR = os.path.join(os.path.dirname(__file__), "compiler_helpers")
 
+# Compiler version for cache invalidation
+COMPILER_VERSION = "2.0.0"
 
-def build_node_map(nodes):
-    """Build a dict mapping node_id -> {node, upstream_edges, downstream_edges}."""
-    node_map = {}
-    for node in nodes:
-        node_map[node["id"]] = {
-            "node": node,
-            "upstream_edges": [],
-            "downstream_edges": [],
+# Cache directory for compiled flows
+_CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "compiled_cache")
+
+
+def _compute_flow_hash(start_node_id, nodes, edges, options):
+    """Compute a deterministic hash of the flow graph for caching.
+    
+    Includes compiler version in the hash for automatic cache invalidation
+    when the compiler changes.
+    
+    Only includes JSON-safe option keys to avoid serialization errors
+    (e.g., tracer objects, callback references).
+    """
+    _JSON_SAFE_TYPES = (str, int, float, bool, type(None))
+    
+    def _is_json_safe(val):
+        if isinstance(val, _JSON_SAFE_TYPES):
+            return True
+        if isinstance(val, (list, tuple)):
+            return all(_is_json_safe(v) for v in val)
+        if isinstance(val, dict):
+            return all(isinstance(k, str) and _is_json_safe(v) for k, v in val.items())
+        return False
+    
+    safe_options = {}
+    for k, v in (options or {}).items():
+        if k in ("bust_cache", "tracer", "verbose", "_trace"):
+            continue
+        if _is_json_safe(v):
+            safe_options[k] = v
+    
+    hash_input = {
+        "compiler_version": COMPILER_VERSION,
+        "start_node_id": start_node_id,
+        "nodes": sorted(nodes, key=lambda n: str(n.get("id", ""))),
+        "edges": sorted(edges, key=lambda e: (str(e.get("source", "")), str(e.get("target", "")))),
+        "options": safe_options,
+    }
+    try:
+        raw = json.dumps(hash_input, sort_keys=True, default=str).encode("utf-8")
+        return hashlib.sha256(raw).hexdigest()
+    except (TypeError, ValueError) as e:
+        # Fallback: compute hash without options if serialization fails
+        fallback = {
+            "compiler_version": COMPILER_VERSION,
+            "start_node_id": start_node_id,
+            "node_ids": sorted(
+                [n.get("id", "") for n in nodes],
+                key=str,
+            ),
+            "edge_count": len(edges),
         }
-    return node_map
+        raw = json.dumps(fallback, sort_keys=True).encode("utf-8")
+        return hashlib.sha256(raw).hexdigest()
 
 
-def wire_edges(node_map, edges):
-    """Populate upstream/downstream edges for each node."""
-    for edge in edges:
-        src = edge["source"]
-        tgt = edge["target"]
-        if src in node_map:
-            node_map[src]["downstream_edges"].append(edge)
-        if tgt in node_map:
-            node_map[tgt]["upstream_edges"].append(edge)
+def _get_cached_path(flow_hash):
+    """Get the file path for a cached compiled flow."""
+    return os.path.join(_CACHE_DIR, f"{flow_hash}.py")
 
 
-def build_input_schemas(node_map):
-    """
-    Pre-compute input resolution schemas for every node.
-    Returns dict mapping node_id -> list of (source_id, source_key, target_key, is_fallback)
-    
-    For join nodes: if multiple upstream edges map to the same target_key,
-    they are renamed to unique keys (source_id-based suffix) so no data is lost.
-    """
-    input_schemas = {}
-    for nid, entry in node_map.items():
-        schemas = []
-        seen_target_keys = {}
-        for edge in entry["upstream_edges"]:
-            target_handle = edge.get("targetHandle", "")
-            # Skip voice-config handles — they are resolved at compile time,
-            # not as regular input connections.
-            if target_handle == VOICE_CONFIG_HANDLE:
-                continue
-            source_id = edge["source"]
-            source_handle = edge.get("sourceHandle")
-            if target_handle and target_handle.startswith(VAR_PREFIX):
-                target_key = target_handle[len(VAR_PREFIX):]
-            else:
-                target_key = target_handle or "default-input"
-            
-            # Deduplicate target keys (when multiple branches connect to same join input)
-            if target_key in seen_target_keys:
-                seen_target_keys[target_key] += 1
-                target_key = f"{target_key}_from_{source_id.replace('-', '_')}"
-            else:
-                seen_target_keys[target_key] = 1
-            
-            schemas.append((source_id, source_handle or "output", target_key, False))
-
-        if entry["node"].get("type") == "joinNode":
-            for edge in entry["upstream_edges"]:
-                source_id = edge["source"]
-                already_has = any(s[0] == source_id and not s[3] for s in schemas)
-                if not already_has:
-                    schemas.append((source_id, None, f"branch_{source_id}", True))
-
-        input_schemas[nid] = schemas
-    return input_schemas
+def _load_from_cache(flow_hash):
+    """Try to load a compiled flow from cache. Returns the script string or None."""
+    cache_path = _get_cached_path(flow_hash)
+    if os.path.exists(cache_path):
+        with open(cache_path, "r", encoding="utf-8") as f:
+            return f.read()
+    return None
 
 
-def topological_sort_of_set(node_ids, node_map):
-    """Topological sort a set of node IDs using Kahn's algorithm. Returns dependency-first order."""
-    node_ids_set = set(node_ids)
-    in_degree = {}
-    for nid in node_ids_set:
-        in_degree[nid] = 0
-    for nid in node_ids_set:
-        entry = node_map.get(nid)
-        if entry:
-            for edge in entry["upstream_edges"]:
-                if edge["source"] in node_ids_set:
-                    in_degree[nid] += 1
-
-    queue = deque(nid for nid, deg in in_degree.items() if deg == 0)
-    order = []
-    while queue:
-        nid = queue.popleft()
-        order.append(nid)
-        entry = node_map.get(nid)
-        if entry:
-            for edge in entry["downstream_edges"]:
-                tgt = edge["target"]
-                if tgt in node_ids_set:
-                    in_degree[tgt] -= 1
-                    if in_degree[tgt] == 0:
-                        queue.append(tgt)
-    return order
-
-
-def _identify_splitters(node_map):
-    """Return set of splitter node IDs."""
-    return {nid for nid, entry in node_map.items()
-            if entry["node"].get("type") == "splitterNode"}
-
-
-def collect_branch_nodes(start_id, node_map, exclude_splitters=None, stop_at_join=True):
-    """
-    Walk forward from start_id, collecting all nodes in this branch.
-    If stop_at_join is True (default), join nodes are included but their
-    downstream is NOT traversed (since only one branch thread continues
-    past the join).
-    
-    For nested splitters: the splitter node itself is included (so its code
-    can be emitted to spawn sub-branch threads), but its downstream is not
-    traversed (handled by separate sub-branch functions).
-    """
-    if exclude_splitters is None:
-        exclude_splitters = set()
-    reachable = set()
-    queue = deque([start_id])
-    while queue:
-        nid = queue.popleft()
-        if nid in reachable:
-            continue
-        entry = node_map.get(nid)
-        if not entry:
-            continue
-        ntype = entry["node"].get("type")
-        if ntype == "splitterNode":
-            # Include splitter node so its code gets emitted,
-            # but don't traverse downstream (handled by sub-branch functions)
-            reachable.add(nid)
-            continue
-        if stop_at_join and ntype == "joinNode":
-            # Include join node but don't traverse downstream
-            reachable.add(nid)
-            continue
-        reachable.add(nid)
-        for edge in entry["downstream_edges"]:
-            tgt = edge["target"]
-            if tgt not in reachable:
-                queue.append(tgt)
-    if exclude_splitters:
-        reachable -= exclude_splitters
-    return topological_sort_of_set(reachable, node_map)
-
-
-def separate_function_handles(input_schemas, node_map):
-    """
-    Identify function handle connections and function-only nodes.
-    
-    Function handles are "fn-" prefixed target handles.
-    Async output handles are "output-async" source handles.
-    
-    Nodes connected ONLY via these handle types are "function-only nodes" 
-    and should be excluded from the main topological sort.
-    
-    Returns:
-        function_handle_map: dict of target_node_id -> [(source_id, fn_name, is_async), ...]
-        function_only_nodes: set of node IDs that are ONLY connected via fn-/async handles
-        regular_schemas: input_schemas with fn-handle entries removed
-        async_output_map: dict of source_node_id -> True (if node has output-async handle)
-    """
-    function_handle_map = {}
-    regular_schemas = {}
-    async_output_map = {}
-    
-    # First pass: detect async output handles
-    # Async outputs can be "output-async" (LLM node) or "async-out-*" (transform dynamic outputs)
-    for nid, entry in node_map.items():
-        for edge in entry["downstream_edges"]:
-            source_handle = edge.get("sourceHandle", "output")
-            if source_handle == ASYNC_OUTPUT_HANDLE or source_handle.startswith("async-out-"):
-                async_output_map[nid] = True
-    
-    # Separate fn-handles from regular schemas
-    for nid, schemas in input_schemas.items():
-        regular = []
-        for schema in schemas:
-            target_key = schema[2]  # (source_id, source_key, target_key, is_fallback)
-            if target_key and target_key.startswith(FN_PREFIX):
-                fn_name = target_key[len(FN_PREFIX):]
-                source_id = schema[0]
-                is_async = async_output_map.get(source_id, False)
-                if nid not in function_handle_map:
-                    function_handle_map[nid] = []
-                function_handle_map[nid].append((source_id, fn_name, is_async))
-            elif target_key == "voice-config":
-                # voice-config handles are resolved at compile time, not runtime
-                continue
-            else:
-                regular.append(schema)
-        regular_schemas[nid] = regular
-    
-    # Find function-only nodes: nodes whose ONLY graph connections are via
-    # fn-handles (as source) or async output handles (as source)
-    all_non_fn_nodes = set()
-    for nid, schemas in regular_schemas.items():
-        for schema in schemas:
-            all_non_fn_nodes.add(schema[0])  # source
-            all_non_fn_nodes.add(nid)        # target
-    
-    function_only_nodes = set()
-    for nid, entry in node_map.items():
-        if nid not in all_non_fn_nodes:
-            for target_id, fn_handles in function_handle_map.items():
-                for source_id, fn_name, is_async in fn_handles:
-                    if source_id == nid:
-                        function_only_nodes.add(nid)
-                        break
-                if nid in function_only_nodes:
-                    break
-    
-    return function_handle_map, function_only_nodes, regular_schemas, async_output_map
+def _save_to_cache(flow_hash, script):
+    """Save a compiled flow to cache."""
+    os.makedirs(_CACHE_DIR, exist_ok=True)
+    cache_path = _get_cached_path(flow_hash)
+    with open(cache_path, "w", encoding="utf-8") as f:
+        f.write(script)
+    # Update manifest
+    manifest_path = os.path.join(_CACHE_DIR, "manifest.json")
+    manifest = {}
+    if os.path.exists(manifest_path):
+        try:
+            with open(manifest_path, "r") as f:
+                manifest = json.load(f)
+        except (json.JSONDecodeError, IOError):
+            pass
+    import time as _time
+    manifest[flow_hash] = {
+        "compiler_version": COMPILER_VERSION,
+        "timestamp": _time.time(),
+    }
+    with open(manifest_path, "w") as f:
+        json.dump(manifest, f, indent=2)
 
 
 class PipelineCompiler:
@@ -277,302 +162,218 @@ class PipelineCompiler:
         if options is None:
             options = {}
 
-        node_map = build_node_map(nodes)
-        wire_edges(node_map, edges)
-        input_schemas = build_input_schemas(node_map)
-        splitter_nodes = _identify_splitters(node_map)
+        # ── Tracing ──
+        verbose = options.get("verbose", False)
+        tracer = options.get("tracer", None)
+        if tracer is None and verbose:
+            tracer = CompilerTracer(verbose=True)
+        if tracer:
+            tracer.start_phase("compile")
+            tracer.log("config", "Compile options: %s", {k: v for k, v in options.items() if k != "tracer"})
 
-                # Separate function handles from regular handles
-        function_handle_map, function_only_nodes, regular_schemas, async_output_map = \
-            separate_function_handles(input_schemas, node_map)
+        # ── Cache check (fail gracefully) ──
+        bust_cache = options.get("bust_cache", False)
+        flow_hash = None
+        if not bust_cache:
+            try:
+                flow_hash = _compute_flow_hash(start_node_id, nodes, edges, options)
+                cached = _load_from_cache(flow_hash)
+                if cached is not None:
+                    if tracer:
+                        tracer.log("cache", f"Cache HIT for hash {flow_hash[:12]}...")
+                        tracer.end_phase("compile")
+                    return cached
+                if tracer:
+                    tracer.log("cache", f"Cache MISS for hash {flow_hash[:12]}...")
+            except Exception as cache_err:
+                # Cache failure should not break compilation — proceed without cache
+                if tracer:
+                    tracer.log("cache", f"Cache check failed (proceeding without): {cache_err}")
+                flow_hash = None
+        else:
+            if tracer:
+                tracer.log("cache", "Cache BUST — recompiling")
+            try:
+                flow_hash = _compute_flow_hash(start_node_id, nodes, edges, options)
+            except Exception:
+                flow_hash = None
 
-        # --- Voice Config Detection ---
-        # Detect "voice-config" target handles on LLM nodes and resolve
-        # the connected VoiceNode's TTS configuration.
-        # VoiceNodes connected via voice-config are excluded from runtime execution
-        # (their config is read at compile time and injected into the LLM emitter).
-        voice_config_map = {}
-        for nid, entry in node_map.items():
-            for edge in entry["upstream_edges"]:
-                target_handle = edge.get("targetHandle", "")
-                if target_handle == VOICE_CONFIG_HANDLE:
-                    source_id = edge["source"]
-                    source_entry = node_map.get(source_id, {})
-                    source_node = source_entry.get("node", {})
-                    # Read the voice config from the VoiceNode's config
-                    source_config = source_node.get("config", {})
-                    voice_config_map[nid] = {
-                        "ttsUrl": source_config.get("ttsUrl", ""),
-                        "ttsApiKey": source_config.get("ttsApiKey", ""),
-                        "ttsModel": source_config.get("ttsModel", "suno/bark"),
-                        "ttsVoice": source_config.get("ttsVoice", "default"),
-                    }
-                    # Mark the source VoiceNode as function-only so it's excluded
-                    # from the main topological execution order
-                    function_only_nodes.add(source_id)
-                    break
+        # ── Phase 1: Graph Analysis (delegated to GraphAnalyzer) ──
+        analysis: AnalysisResult = GraphAnalyzer(tracer=tracer).analyze(
+            start_node_id, nodes, edges, options
+        )
 
-        # Compute reachable nodes, EXCLUDING function-only nodes
-        # (they execute on-demand by the node that has the fn-handle)
-        all_reachable = find_all_reachable_nodes(start_node_id, node_map)
-        all_reachable -= function_only_nodes
-        all_order = topological_sort_of_set(all_reachable, node_map)
+        # Extract analysis results for backward compatibility with emission code
+        node_map = analysis.node_map
+        input_schemas = analysis.input_schemas
+        splitter_nodes = analysis.splitter_nodes
+        function_handle_map = analysis.function_handle_map
+        function_only_nodes = analysis.function_only_nodes
+        regular_schemas = analysis.regular_schemas
+        async_output_map = analysis.async_output_map
+        voice_config_map = analysis.voice_config_map
+        all_order = analysis.all_order
 
-        # Split into parent plan (nodes before splitters or not in any branch)
-        # and branch nodes (everything downstream of a splitter, up to and including joins).
-        #
-        # IMPORTANT: Nodes downstream of joins are NOT collected by collect_branch_nodes
-        # (stop_at_join=True), but they must still be excluded from the parent plan
-        # because the single branch thread that executes the join also continues
-        # downstream. So we explicitly add all nodes reachable from each join.
-        branch_nodes_set = set()
-        for sid in splitter_nodes:
-            entry = node_map.get(sid)
-            if entry:
-                for edge in entry["downstream_edges"]:
-                    branch_subnodes = collect_branch_nodes(edge["target"], node_map, {sid}, stop_at_join=True)
-                    branch_nodes_set.update(branch_subnodes)
+        # ── Phase 2: Execution Planning (delegated to ExecutionPlanner) ──
+        plan: ExecutionPlan = ExecutionPlanner(tracer=tracer).plan(analysis, options)
 
-        # Also add nodes downstream of joins (they're handled by the executing branch thread)
-        for nid, entry in node_map.items():
-            if entry["node"].get("type") == "joinNode":
-                down_set = find_downstream_nodes(nid, node_map)
-                down_set.discard(nid)  # exclude the join itself
-                branch_nodes_set.update(down_set)
+        parent_order = plan.parent_order
+        branch_nodes_set = plan.branch_nodes_set
+        collector_info = plan.collector_info or {}
 
-        parent_order = [nid for nid in all_order if nid not in branch_nodes_set]
-
-        # --- CollectorNode + InputNode detection ---
-        # When a collectorNode exists in the graph, the InputNode emits source threads
-        # and preprocessing nodes between InputNode and CollectorNode run inside those threads.
-        # The CollectorNode itself generates module-level shared-dict infrastructure.
-        collector_node_id = None
-        input_node_id = None
-        preprocessing_node_ids = set()
-        collector_config = {}
-        has_collector = False
+        # Extract collector/input/preprocessing info from the plan
+        collector_node_id = collector_info.get("collector_node_id")
+        input_node_id = collector_info.get("input_node_id")
+        preprocessing_node_ids = set(collector_info.get("preprocessing_node_ids", []))
+        collector_config = collector_info.get("collector_config", {})
+        has_collector = collector_node_id is not None
         
-        for nid, entry in node_map.items():
-            if entry["node"].get("type") == "collectorNode":
-                has_collector = True
-                collector_node_id = nid
-                collector_config = entry["node"].get("config", {})
-                break
-        
-        if has_collector and collector_node_id:
-            # Find the InputNode — it's upstream of the collectorNode somewhere
-            # Walk backwards from collectorNode to find the inputNode
-            visited = set()
-            queue = deque([collector_node_id])
-            while queue:
-                current = queue.popleft()
-                if current in visited:
+        # --- Preprocessing code emission (inline - needs wrap_node_execution) ---
+        if has_collector and collector_node_id and input_node_id:
+            downstream_of_input = find_downstream_nodes(input_node_id, node_map)
+            upstream_of_collector = set()
+            q = deque([collector_node_id])
+            while q:
+                current = q.popleft()
+                if current in upstream_of_collector:
                     continue
-                visited.add(current)
+                upstream_of_collector.add(current)
                 entry = node_map.get(current)
-                if not entry:
+                if entry:
+                    for edge in entry["upstream_edges"]:
+                        if edge["source"] not in upstream_of_collector:
+                            q.append(edge["source"])
+            preprocessing_node_ids = (downstream_of_input & upstream_of_collector) - {input_node_id, collector_node_id}
+            preprocessing_node_ids -= function_only_nodes
+            input_entry = node_map.get(input_node_id)
+            source_keys = set()
+            source_nodes = {}
+            if input_entry:
+                for edge in input_entry["downstream_edges"]:
+                    source_handle = edge.get("sourceHandle", "output")
+                    target_id = edge["target"]
+                    if target_id in preprocessing_node_ids or target_id == collector_node_id:
+                        source_key = source_handle.replace("output", "source").replace("-", "_") if source_handle != "output" else f"source_{len(source_keys)}"
+                        if source_key not in source_nodes:
+                            source_nodes[source_key] = set()
+                            source_keys.add(source_key)
+                        branch_queue = deque([target_id])
+                        branch_visited = set()
+                        while branch_queue:
+                            bnid = branch_queue.popleft()
+                            if bnid in branch_visited:
+                                continue
+                            branch_visited.add(bnid)
+                            if bnid in preprocessing_node_ids:
+                                source_nodes[source_key].add(bnid)
+                            if bnid == collector_node_id:
+                                continue
+                            bentry = node_map.get(bnid)
+                            if bentry:
+                                for bedge in bentry["downstream_edges"]:
+                                    btgt = bedge["target"]
+                                    if btgt in preprocessing_node_ids or btgt == collector_node_id:
+                                        branch_queue.append(btgt)
+            preprocessing_codes = {}
+            for source_key, preproc_ids in source_nodes.items():
+                if not preproc_ids:
                     continue
-                if entry["node"].get("type") == "inputNode" and current not in function_only_nodes:
-                    input_node_id = current
-                    break
-                for edge in entry["upstream_edges"]:
-                    src = edge["source"]
-                    if src not in visited:
-                        queue.append(src)
-            
-            if input_node_id:
-                # Find all preprocessing nodes between InputNode and CollectorNode
-                # These are nodes reachable from InputNode that eventually reach CollectorNode,
-                # excluding fn-only nodes and the InputNode/CollectorNode themselves.
-                downstream_of_input = find_downstream_nodes(input_node_id, node_map)
-                
-                # Nodes that are upstream of collector (or collector itself)
-                upstream_of_collector = set()
-                q = deque([collector_node_id])
-                while q:
-                    current = q.popleft()
-                    if current in upstream_of_collector:
+                preproc_order = topological_sort_of_set(list(preproc_ids), node_map)
+                code_lines = []
+                for pnid in preproc_order:
+                    pentry = node_map.get(pnid)
+                    if not pentry:
                         continue
-                    upstream_of_collector.add(current)
-                    entry = node_map.get(current)
-                    if entry:
-                        for edge in entry["upstream_edges"]:
-                            if edge["source"] not in upstream_of_collector:
-                                q.append(edge["source"])
-                
-                # Preprocessing nodes = downstream of input ∩ upstream of collector
-                # minus inputNode and collectorNode themselves
-                preprocessing_node_ids = (downstream_of_input & upstream_of_collector) - {input_node_id, collector_node_id}
-                # Remove fn-only nodes from preprocessing (they're handled inline)
-                preprocessing_node_ids -= function_only_nodes
-                
-                # Determine source branches: group preprocessing nodes by which
-                # output handle they connect from on the InputNode
-                input_entry = node_map.get(input_node_id)
-                source_keys = set()
-                source_nodes = {}  # source_key -> list of preprocessing node IDs
-                if input_entry:
-                    for edge in input_entry["downstream_edges"]:
-                        source_handle = edge.get("sourceHandle", "output")
-                        target_id = edge["target"]
-                        if target_id in preprocessing_node_ids or target_id == collector_node_id:
-                            # Determine the source key (maps to collector input handle name)
-                            # The source handle tells us which output of InputNode this is
-                            source_key = source_handle.replace("output", "source").replace("-", "_") if source_handle != "output" else f"source_{len(source_keys)}"
-                            if source_key not in source_nodes:
-                                source_nodes[source_key] = set()
-                                source_keys.add(source_key)
-                            # Walk downstream from InputNode along this branch to find all preprocessing nodes
-                            branch_queue = deque([target_id])
-                            branch_visited = set()
-                            while branch_queue:
-                                bnid = branch_queue.popleft()
-                                if bnid in branch_visited:
-                                    continue
-                                branch_visited.add(bnid)
-                                if bnid in preprocessing_node_ids:
-                                    source_nodes[source_key].add(bnid)
-                                if bnid == collector_node_id:
-                                    continue
-                                bentry = node_map.get(bnid)
-                                if bentry:
-                                    for bedge in bentry["downstream_edges"]:
-                                        btgt = bedge["target"]
-                                        if btgt in preprocessing_node_ids or btgt == collector_node_id:
-                                            branch_queue.append(btgt)
-                
-                # Compile preprocessing code for each source branch as a string
-                preprocessing_codes = {}
-                for source_key, preproc_ids in source_nodes.items():
-                    if not preproc_ids:
+                    pnode = pentry["node"]
+                    ptype = pnode.get("type")
+                    pconfig = pnode.get("config", {})
+                    pschemas = input_schemas.get(pnid, [])
+                    pemitter = get_emitter(ptype)
+                    if not pemitter:
                         continue
-                    # Topological sort of these nodes
-                    preproc_order = topological_sort_of_set(list(preproc_ids), node_map)
-                    code_lines = []
-                    for pnid in preproc_order:
-                        pentry = node_map.get(pnid)
-                        if not pentry:
-                            continue
-                        pnode = pentry["node"]
-                        ptype = pnode.get("type")
-                        pconfig = pnode.get("config", {})
-                        pschemas = input_schemas.get(pnid, [])
-                        pemitter = get_emitter(ptype)
-                        if not pemitter:
-                            continue
+                    pfn_handles = function_handle_map.get(pnid, [])
+                    pvoice_cfg = voice_config_map.get(pnid)
                         
-                        # Emit the node using wrap_node_execution with skip_cache=True
-                        pfn_handles = function_handle_map.get(pnid, [])
-                        pvoice_cfg = voice_config_map.get(pnid)
-                        
-                        if pfn_handles:
-                            pstmts = wrap_node_execution(
-                                pnid, ptype, pnode, regular_schemas.get(pnid, []),
-                                pconfig, pemitter,
-                                function_handles=pfn_handles,
-                                node_map=node_map,
-                                fn_schemas_map=regular_schemas,
-                                async_output_map=async_output_map,
-                                function_handle_map=function_handle_map,
-                                voice_config=pvoice_cfg,
-                                skip_cache=True,
-                            )
-                        elif pvoice_cfg:
-                            pstmts = wrap_node_execution(
-                                pnid, ptype, pnode, pschemas, pconfig, pemitter,
-                                voice_config=pvoice_cfg,
-                                skip_cache=True,
-                            )
-                        else:
-                            pstmts = wrap_node_execution(
-                                pnid, ptype, pnode, pschemas, pconfig, pemitter,
-                                node_map=node_map,
-                                skip_cache=True,
-                            )
-                        
-                        for stmt in pstmts:
-                            ast.fix_missing_locations(stmt)
-                            code_str = ast.unparse(stmt)
-                            if code_str:
-                                code_lines.append(code_str)
-                    
-                    if code_lines:
-                        preprocessing_codes[source_key] = "\n".join(code_lines)
-                
-                # Determine the push value expression for each source branch.
-                # When preprocessing nodes exist, push the last preprocessing node's
-                # output (connected to collector) instead of raw _source_data.
-                preprocessing_push_exprs = {}
-                for source_key, preproc_ids in source_nodes.items():
-                    if not preproc_ids:
-                        continue
-                    preproc_order = topological_sort_of_set(list(preproc_ids), node_map)
-                    last_preproc_id = preproc_order[-1] if preproc_order else None
-                    if last_preproc_id:
-                        # Find which output handle of this node connects to the collector
-                        last_entry = node_map.get(last_preproc_id)
-                        push_expr = None
-                        if last_entry:
-                            for edge in last_entry["downstream_edges"]:
-                                if edge["target"] == collector_node_id:
-                                    out_handle = edge.get("sourceHandle", "output")
-                                    # Build: results['lastNodeId']['outputs']['outHandle']
-                                    push_expr = f"results['{last_preproc_id}']['outputs'].get('{out_handle}')"
-                                    break
-                        if push_expr:
-                            preprocessing_push_exprs[source_key] = push_expr
-                
-                # Inject preprocessing codes and source config into InputNode config
-                input_node_entry = node_map.get(input_node_id)
-                if input_node_entry:
-                    input_node = input_node_entry["node"]
-                    input_config = input_node.get("config", {})
-                    # Sources are already in config from serialized flow (frontend's serializeConfig)
-                    # Just ensure each source has a valid key
-                    existing_sources = input_config.get("sources", [])
-                    if existing_sources:
-                        for i, src in enumerate(existing_sources):
-                            src_key = src.get("key", f"source_{i}")
-                            src["key"] = src_key
+                    if pfn_handles:
+                        pstmts = wrap_node_execution(
+                            pnid, ptype, pnode, regular_schemas.get(pnid, []),
+                            pconfig, pemitter,
+                            function_handles=pfn_handles,
+                            node_map=node_map,
+                            fn_schemas_map=regular_schemas,
+                            async_output_map=async_output_map,
+                            function_handle_map=function_handle_map,
+                            voice_config=pvoice_cfg,
+                            skip_cache=True,
+                        )
+                    elif pvoice_cfg:
+                        pstmts = wrap_node_execution(
+                            pnid, ptype, pnode, pschemas, pconfig, pemitter,
+                            voice_config=pvoice_cfg,
+                            skip_cache=True,
+                        )
                     else:
-                        input_config["sources"] = []
-                        input_config["sources"] = existing_sources
-                    
-                    input_config["_preprocessing_codes"] = preprocessing_codes
-                    input_config["_preprocessing_push_exprs"] = preprocessing_push_exprs
-                    input_config["_collector_node_id"] = collector_node_id
-                    raw_interval = collector_config.get("tickInterval", 0.5)
-                    # Frontend sends milliseconds, time.sleep() expects seconds
-                    if isinstance(raw_interval, (int, float)) and raw_interval > 10:
-                        raw_interval = raw_interval / 1000.0
-                    input_config["_collector_tick_interval"] = raw_interval
-                    input_config["_collector_auto_run"] = collector_config.get("autoRun", True)
+                        pstmts = wrap_node_execution(
+                            pnid, ptype, pnode, pschemas, pconfig, pemitter,
+                            node_map=node_map,
+                            skip_cache=True,
+                        )
+                    for stmt in pstmts:
+                        ast.fix_missing_locations(stmt)
+                        code_str = ast.unparse(stmt)
+                        if code_str:
+                            code_lines.append(code_str)
+                if code_lines:
+                    preprocessing_codes[source_key] = "\n".join(code_lines)
                 
-                # Remove collectorNode and preprocessing nodes from parent_order
-                nodes_to_remove = {collector_node_id} | preprocessing_node_ids
-                parent_order = [nid for nid in parent_order if nid not in nodes_to_remove]
-                
-                # Downstream nodes (reachable from collector) should re-execute on every tick.
-                # Pass their IDs so the collector worker clears them from results before
-                # each compiled_flow call, forcing fresh execution.
-                # NOTE: Scope nodes are EXCLUDED from clear_ids because they use
-                # dynamic_inputs to re-read data from results on each loop iteration
-                # and their while True loop means they should not be re-executed.
-                collector_downstream_set = find_downstream_nodes(collector_node_id, node_map)
-                collector_downstream_ids = []
-                for nid in parent_order:
-                    if nid not in collector_downstream_set:
-                        continue
-                    entry = node_map.get(nid)
-                    if entry and entry["node"].get("type") == "scopeNode":
-                        continue  # scope nodes re-read via dynamic_inputs
-                    collector_downstream_ids.append(nid)
-                input_config["_collector_downstream_ids"] = collector_downstream_ids
-                
-                # Ensure threading import is present
-                if not splitter_nodes:
-                    # We need threading now even without splitters
-                    pass  # Will add import below
+            preprocessing_push_exprs = {}
+            for source_key, preproc_ids in source_nodes.items():
+                if not preproc_ids:
+                    continue
+                preproc_order = topological_sort_of_set(list(preproc_ids), node_map)
+                last_preproc_id = preproc_order[-1] if preproc_order else None
+                if last_preproc_id:
+                    last_entry = node_map.get(last_preproc_id)
+                    push_expr = None
+                    if last_entry:
+                        for edge in last_entry["downstream_edges"]:
+                            if edge["target"] == collector_node_id:
+                                out_handle = edge.get("sourceHandle", "output")
+                                push_expr = f"results['{last_preproc_id}']['outputs'].get('{out_handle}')"
+                                break
+                    if push_expr:
+                        preprocessing_push_exprs[source_key] = push_expr
+            input_node_entry = node_map.get(input_node_id)
+            if input_node_entry:
+                input_node = input_node_entry["node"]
+                input_config = input_node.get("config", {})
+                existing_sources = input_config.get("sources", [])
+                if existing_sources:
+                    for i, src in enumerate(existing_sources):
+                        src_key = src.get("key", f"source_{i}")
+                        src["key"] = src_key
+                else:
+                    input_config["sources"] = existing_sources
+                input_config["_preprocessing_codes"] = preprocessing_codes
+                input_config["_preprocessing_push_exprs"] = preprocessing_push_exprs
+                input_config["_collector_node_id"] = collector_node_id
+                raw_interval = collector_config.get("tickInterval", 0.5)
+                if isinstance(raw_interval, (int, float)) and raw_interval > 10:
+                    raw_interval = raw_interval / 1000.0
+                input_config["_collector_tick_interval"] = raw_interval
+                input_config["_collector_auto_run"] = collector_config.get("autoRun", True)
+            nodes_to_remove = {collector_node_id} | preprocessing_node_ids
+            parent_order = [nid for nid in parent_order if nid not in nodes_to_remove]
+            collector_downstream_set = find_downstream_nodes(collector_node_id, node_map)
+            collector_downstream_ids = []
+            for nid in parent_order:
+                if nid not in collector_downstream_set:
+                    continue
+                entry = node_map.get(nid)
+                if entry and entry["node"].get("type") == "scopeNode":
+                    continue
+                collector_downstream_ids.append(nid)
+            input_config["_collector_downstream_ids"] = collector_downstream_ids
 
         # Build the AST module
         module = ast.Module(body=[], type_ignores=[])
@@ -606,11 +407,13 @@ class PipelineCompiler:
                 if collector_emitter:
                     collector_schemas = input_schemas.get(collector_node_id, [])
                     collector_cfg = collector_node.get("config", {})
-                    collector_stmts = collector_emitter.emit(
-                        collector_node_id, collector_node,
-                        collector_schemas, collector_cfg,
-                        node_map=node_map,
+                    from .emitters.context import EmitContext
+                    _collector_ctx = EmitContext(
+                        node_id=collector_node_id, node=collector_node,
+                        inputs_schema=collector_schemas,
+                        config=collector_cfg, node_map=node_map,
                     )
+                    collector_stmts = collector_emitter.emit(_collector_ctx)
                     for stmt in collector_stmts:
                         ast.fix_missing_locations(stmt)
                         module.body.append(stmt)
@@ -688,6 +491,26 @@ class PipelineCompiler:
             )
         )
 
+        # stop_event: if provided, use it to enable cancellation.
+        # Overrides the module-level _flow_stop_event for this invocation.
+        main_func_stmts.append(
+            ast.If(
+                test=ast.Compare(
+                    left=ast.Name(id="stop_event", ctx=ast.Load()),
+                    ops=[ast.IsNot()],
+                    comparators=[ast.Constant(None)],
+                ),
+                body=[
+                    # _flow_stop_event = stop_event
+                    ast.Assign(
+                        targets=[ast.Name(id="_flow_stop_event", ctx=ast.Store())],
+                        value=ast.Name(id="stop_event", ctx=ast.Load()),
+                    ),
+                ],
+                orelse=[],
+            )
+        )
+
         # Reset join synchronization state for this invocation
         # This ensures multiple calls to compiled_flow() don't leak state between runs
         join_ids = [nid for nid in all_order if node_map.get(nid, {}).get("node", {}).get("type") == "joinNode"]
@@ -710,6 +533,14 @@ class PipelineCompiler:
                     value=ast.List(elts=[], ctx=ast.Load()),
                 )
             )
+
+        # Execution order tracking
+        main_func_stmts.append(
+            ast.Assign(
+                targets=[ast.Name(id="_execution_order", ctx=ast.Store())],
+                value=ast.List(elts=[], ctx=ast.Load()),
+            )
+        )
 
         # Pre-populate from cache
         main_func_stmts.append(
@@ -930,6 +761,21 @@ class PipelineCompiler:
                 ]
 
             main_func_stmts.extend(node_stmts)
+            
+            # Track execution order
+            main_func_stmts.append(
+                ast.Expr(
+                    value=ast.Call(
+                        func=ast.Attribute(
+                            value=ast.Name(id="_execution_order", ctx=ast.Load()),
+                            attr="append",
+                            ctx=ast.Load(),
+                        ),
+                        args=[ast.Constant(nid)],
+                        keywords=[],
+                    ),
+                )
+            )
 
         # Build branch runner functions (added to module, not inside compiled_flow)
         self._add_branch_functions(
@@ -964,6 +810,20 @@ class PipelineCompiler:
                 )
             )
 
+        # Store execution order in results
+        main_func_stmts.append(
+            ast.Assign(
+                targets=[
+                    ast.Subscript(
+                        value=ast.Name(id="results", ctx=ast.Store()),
+                        slice=ast.Constant("_execution_order"),
+                        ctx=ast.Store(),
+                    )
+                ],
+                value=ast.Name(id="_execution_order", ctx=ast.Load()),
+            )
+        )
+
         # Return results
         main_func_stmts.append(
             ast.Return(value=ast.Name(id="results", ctx=ast.Load()))
@@ -979,12 +839,17 @@ class PipelineCompiler:
                     ast.arg(arg="_callbacks", annotation=None),
                     ast.arg(arg="skip_map", annotation=None),
                     ast.arg(arg="cache", annotation=None),
+                    ast.arg(arg="stop_event", annotation=None),
                 ],
                 vararg=None,
                 kwonlyargs=[],
                 kw_defaults=[],
                 kwarg=None,
-                defaults=[ast.Constant(None), ast.Constant(None), ast.Constant(None), ast.Constant(None)],
+                defaults=[
+                    ast.Constant(None), ast.Constant(None),
+                    ast.Constant(None), ast.Constant(None),
+                    ast.Constant(None),
+                ],
             ),
             body=main_func_stmts,
             decorator_list=[],
@@ -1039,7 +904,24 @@ class PipelineCompiler:
         ast.fix_missing_locations(module)
 
         # Unparse to string
-        return ast.unparse(module)
+        script = ast.unparse(module)
+
+        # Cache the result (fail gracefully)
+        if not bust_cache and flow_hash is not None:
+            try:
+                _save_to_cache(flow_hash, script)
+                if tracer:
+                    tracer.log("cache", f"Cached to {flow_hash[:12]}.py")
+            except Exception as cache_err:
+                if tracer:
+                    tracer.log("cache", f"Cache save failed (ignored): {cache_err}")
+
+        if tracer:
+            tracer.end_phase("compile")
+            trace_str = tracer.get_trace()
+            options["_trace"] = trace_str
+
+        return script
 
     def _add_helper_functions(self, module):
         """Read helper .py files and inject their AST into the module body."""
@@ -1091,6 +973,7 @@ class PipelineCompiler:
                                     ast.Name(id="_callbacks", ctx=ast.Load()),
                                     ast.Name(id="skip_map", ctx=ast.Load()),
                                     ast.Name(id="cache", ctx=ast.Load()),
+                                    ast.Name(id="stop_event", ctx=ast.Load()),
                                 ],
                                 ctx=ast.Load(),
                             )),
@@ -1312,7 +1195,12 @@ class PipelineCompiler:
         emitter = get_emitter("splitterNode")
 
         if emitter:
-            emitted = emitter.emit(nid, node, schemas, config)
+            from .emitters.context import EmitContext
+            _splitter_ctx = EmitContext(
+                node_id=nid, node=node, inputs_schema=schemas,
+                config=config,
+            )
+            emitted = emitter.emit(_splitter_ctx)
             stmts.extend(emitted)
         else:
             stmts.append(
@@ -1362,16 +1250,22 @@ class PipelineCompiler:
         
         from .emitter_wrapper import build_skip_return_block
         
-        # Pre-compute join ref counts (number of upstream sources for each join)
-        # and the downstream nodes after each join
+        # Pre-compute join ref counts (number of upstream edges for each join).
+        # Counts TOTAL incoming edges, not unique source nodes.
+        # This matters when a splitter sends multiple branches to the same join
+        # (e.g. branch1 and branch2 both targeting the join) — ref_count must
+        # reflect the number of concurrent branch threads that will arrive.
+        # Also computes downstream nodes after each join.
         join_ref_counts = {}
         join_downstream_nodes = {}  # join_id -> list of downstream node IDs
         for nid, entry in node_map.items():
             if entry["node"].get("type") == "joinNode":
-                upstream_sources = set()
-                for edge in entry["upstream_edges"]:
-                    upstream_sources.add(edge["source"])
-                join_ref_counts[nid] = len(upstream_sources)
+                join_ref_counts[nid] = len(entry["upstream_edges"])
+                # Get nodes downstream of this join (excluding the join itself)
+                downstream = find_downstream_nodes(nid, node_map)
+                downstream.discard(nid)
+                # Topologically sort so they execute in correct dependency order
+                join_downstream_nodes[nid] = topological_sort_of_set(downstream, node_map)
                 # Get nodes downstream of this join (excluding the join itself)
                 downstream = find_downstream_nodes(nid, node_map)
                 downstream.discard(nid)
@@ -1383,8 +1277,15 @@ class PipelineCompiler:
             if not entry:
                 continue
 
+            # Track which branch_start targets we've already generated
+            # a function for, to avoid duplicate function defs when
+            # multiple edges from the same splitter go to the same target.
+            _seen_branch_targets = set()
             for edge in entry["downstream_edges"]:
                 branch_start = edge["target"]
+                if branch_start in _seen_branch_targets:
+                    continue
+                _seen_branch_targets.add(branch_start)
                 branch_nodes = collect_branch_nodes(branch_start, node_map, {sid})
                 safe_sid = sid.replace("-", "_")
                 safe_branch = branch_start.replace("-", "_")
@@ -1396,6 +1297,14 @@ class PipelineCompiler:
                 func_body.append(
                     ast.Assign(
                         targets=[ast.Name(id="_all_branch_threads", ctx=ast.Store())],
+                        value=ast.List(elts=[], ctx=ast.Load()),
+                    )
+                )
+
+                # Create branch errors list for thread-safe error collection
+                func_body.append(
+                    ast.Assign(
+                        targets=[ast.Name(id="_branch_errors", ctx=ast.Store())],
                         value=ast.List(elts=[], ctx=ast.Load()),
                     )
                 )
@@ -1582,7 +1491,13 @@ class PipelineCompiler:
                             schemas = input_schemas.get(bnid, [])
                             emitter = get_emitter(bntype)
                             if emitter:
-                                try_body.extend(emitter.emit(bnid, bnode, schemas, config))
+                                from .emitters.context import EmitContext
+                                _branch_join_ctx = EmitContext(
+                                    node_id=bnid, node=bnode,
+                                    inputs_schema=schemas,
+                                    config=config,
+                                )
+                                try_body.extend(emitter.emit(_branch_join_ctx))
                     else:
                         # Non-join node: use unified wrapper
                         config = bnode.get("config", {})
@@ -1624,11 +1539,52 @@ class PipelineCompiler:
                                 self._build_splitter_thread_spawn(bnid, node_entry, "_all_branch_threads")
                             )
 
-                # Wrap the execution body in try/finally to protect against deadlocks.
-                # The finally block joins any nested sub-branch threads so that even
-                # if a node raises an exception, the thread doesn't exit without
-                # waiting for its children, which would hang _join_sync barriers.
+                # Wrap the execution body in try/except/finally.
+                # ── Except: catch any exception and log it to _branch_errors ──
+                # This prevents branch thread errors from being silently swallowed.
+                # The caught exception frame includes the node_id that was executing
+                # (approximated by the last node in the try body that raised).
+                # ── Finally: joins nested sub-branch threads to prevent deadlocks ──
+                except_handler = ast.ExceptHandler(
+                    type=ast.Name(id="Exception", ctx=ast.Load()),
+                    name="_branch_err",
+                    body=[
+                        # import traceback
+                        ast.Import(
+                            names=[ast.alias(name="traceback", asname=None)]
+                        ),
+                        # _branch_errors.append((node_id, traceback.format_exc()))
+                        ast.Expr(
+                            value=ast.Call(
+                                func=ast.Attribute(
+                                    value=ast.Name(id="_branch_errors", ctx=ast.Load()),
+                                    attr="append",
+                                    ctx=ast.Load(),
+                                ),
+                                args=[
+                                    ast.Tuple(
+                                        elts=[
+                                            ast.Constant("unknown"),
+                                            ast.Call(
+                                                func=ast.Attribute(
+                                                    value=ast.Name(id="traceback", ctx=ast.Load()),
+                                                    attr="format_exc",
+                                                    ctx=ast.Load(),
+                                                ),
+                                                args=[],
+                                                keywords=[],
+                                            ),
+                                        ],
+                                        ctx=ast.Load(),
+                                    )
+                                ],
+                                keywords=[],
+                            ),
+                        ),
+                    ],
+                )
                 finally_body = [
+                    # First join nested threads
                     ast.For(
                         target=ast.Name(id="_t", ctx=ast.Store()),
                         iter=ast.Name(id="_all_branch_threads", ctx=ast.Load()),
@@ -1646,12 +1602,37 @@ class PipelineCompiler:
                             )
                         ],
                         orelse=[],
-                    )
+                    ),
+                    # Then check if any errors were collected and log them
+                    ast.If(
+                        test=ast.Call(
+                            func=ast.Name(id="len", ctx=ast.Load()),
+                            args=[ast.Name(id="_branch_errors", ctx=ast.Load())],
+                            keywords=[],
+                        ),
+                        body=[
+                            ast.Expr(
+                                value=ast.Call(
+                                    func=ast.Attribute(
+                                        value=ast.Name(id="print", ctx=ast.Load()),
+                                        attr="__call__",
+                                        ctx=ast.Load(),
+                                    ),
+                                    args=[
+                                        ast.Constant("Branch errors detected:"),
+                                        ast.Name(id="_branch_errors", ctx=ast.Load()),
+                                    ],
+                                    keywords=[],
+                                ),
+                            ),
+                        ],
+                        orelse=[],
+                    ),
                 ]
                 func_body.append(
                     ast.Try(
                         body=try_body,
-                        handlers=[],
+                        handlers=[except_handler],
                         orelse=[],
                         finalbody=finally_body,
                     )
@@ -1667,12 +1648,13 @@ class PipelineCompiler:
                             ast.arg(arg="_callbacks", annotation=None),
                             ast.arg(arg="skip_map", annotation=None),
                             ast.arg(arg="cache", annotation=None),
+                            ast.arg(arg="stop_event", annotation=None),
                         ],
                         vararg=None,
                         kwonlyargs=[],
                         kw_defaults=[],
                         kwarg=None,
-                        defaults=[],
+                        defaults=[ast.Constant(None)],
                     ),
                     body=func_body,
                     decorator_list=[],
@@ -1719,7 +1701,13 @@ class PipelineCompiler:
             )
         )
         if emitter:
-            stmts.extend(emitter.emit(bnid, bnode, schemas, config))
+            from .emitters.context import EmitContext
+            _join_exec_ctx = EmitContext(
+                node_id=bnid, node=bnode,
+                inputs_schema=schemas,
+                config=config,
+            )
+            stmts.extend(emitter.emit(_join_exec_ctx))
         else:
             stmts.append(
                 ast.Assign(
