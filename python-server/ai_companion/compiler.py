@@ -171,8 +171,10 @@ class PipelineCompiler:
             tracer.start_phase("compile")
             tracer.log("config", "Compile options: %s", {k: v for k, v in options.items() if k != "tracer"})
 
-        # ── Cache check (fail gracefully) ──
-        bust_cache = options.get("bust_cache", False)
+        # ── Cache check (TEMPORARILY DISABLED) ──
+        # Always recompile to pick up compiler changes immediately.
+        # To re-enable: remove the `True or` below so bust_cache reads from options.
+        bust_cache = True or options.get("bust_cache", False)
         flow_hash = None
         if not bust_cache:
             try:
