@@ -6,7 +6,7 @@ functions to save, load, and run compiled flows as standalone .py files
 that have no dependency on the server code.
 
 Usage:
-    from .export import export_standalone, save_compiled, load_and_run
+    from ai_companion.utils.export import export_standalone, save_compiled, load_and_run
 
     # Export a compiled flow as a standalone script
     script = export_standalone(compiled_source, flow_id="my-flow")
@@ -230,7 +230,7 @@ def run_compiled_flow_cli():
     CLI entry point: python run_compiled.py path/to/compiled_flow.py
 
     Usage:
-        python -m ai_companion.export path/to/compiled_flow.py
+        python -m ai_companion.utils.export path/to/compiled_flow.py
     """
     if len(sys.argv) < 2:
         print("Usage: python run_compiled.py <path_to_compiled_flow.py>")

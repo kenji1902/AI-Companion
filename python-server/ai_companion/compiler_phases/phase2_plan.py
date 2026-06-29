@@ -14,8 +14,8 @@ from dataclasses import dataclass, field
 from typing import Optional
 from collections import deque
 from .phase1_analyze import AnalysisResult, topological_sort_of_set, build_node_map, build_input_schemas
-from ..graph_utils import find_downstream_nodes
-from ..compiler_tracer import CompilerTracer
+from ..utils.graph_utils import find_downstream_nodes
+from ..utils.compiler_tracer import CompilerTracer
 
 
 @dataclass(frozen=True)
@@ -255,7 +255,7 @@ class ExecutionPlanner:
         preprocessing_codes = {}
         preprocessing_push_exprs = {}
         from ..emitters import get_emitter
-        from ..emitter_wrapper import wrap_node_execution
+        from ..utils.emitter_wrapper import wrap_node_execution
         import ast
 
         for source_key, preproc_ids in source_nodes.items():

@@ -22,7 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from ai_companion.compiler import PipelineCompiler
-from ai_companion.flow_store import load_flow
+from ai_companion.utils.flow_store import load_flow
 
 
 def compile_flow(flow_id):

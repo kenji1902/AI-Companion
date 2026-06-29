@@ -10,7 +10,7 @@ from ..compiler_helpers.ast_builder import (
     assign, call, subsc, dict_lit, if_stmt,
     name, constant, getattr_chain,
 )
-from ..emitter_utils import (
+from ..utils.emitter_utils import (
     resolve_inputs_stmts,
     store_result,
     on_node_result_call,

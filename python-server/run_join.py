@@ -1,7 +1,7 @@
 import sys
 sys.path.insert(0, '.')
 from ai_companion.compiler import PipelineCompiler
-from ai_companion.flow_store import load_flow
+from ai_companion.utils.flow_store import load_flow
 
 flow = load_flow('flow-main')
 start_id = 'transformNode-1780723881346'

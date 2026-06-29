@@ -14,8 +14,8 @@ Produces a frozen AnalysisResult dataclass used by subsequent phases.
 from dataclasses import dataclass, field
 from typing import Optional
 from collections import deque
-from ..graph_utils import find_all_reachable_nodes, find_downstream_nodes
-from ..compiler_tracer import CompilerTracer
+from ..utils.graph_utils import find_all_reachable_nodes, find_downstream_nodes
+from ..utils.compiler_tracer import CompilerTracer
 
 
 # ── Constants ──

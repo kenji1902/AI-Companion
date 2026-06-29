@@ -22,9 +22,9 @@ from .phase1_analyze import (
 )
 from .phase2_plan import ExecutionPlan, collect_branch_nodes
 from ..emitters import get_emitter
-from ..emitter_wrapper import wrap_node_execution, build_skip_return_block
-from ..graph_utils import find_downstream_nodes
-from ..compiler_tracer import CompilerTracer
+from ..utils.emitter_wrapper import wrap_node_execution, build_skip_return_block
+from ..utils.graph_utils import find_downstream_nodes
+from ..utils.compiler_tracer import CompilerTracer
 
 _HELPERS_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "compiler_helpers")
 

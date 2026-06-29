@@ -12,13 +12,13 @@ from ..compiler_helpers.ast_builder import (
     assign, call, subsc, dict_lit, name, constant,
     lambda_def, getattr_chain,
 )
-from ..emitter_utils import (
+from ..utils.emitter_utils import (
     resolve_inputs_stmts,
     make_result_dict,
     store_result,
     on_node_result_call,
 )
-from ..emitter_fn_deps import emit_fn_dependency_block
+from ..utils.emitter_fn_deps import emit_fn_dependency_block
 
 
 class LlmEmitter(BaseEmitter):

@@ -9,10 +9,10 @@ import threading
 import queue
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Request
 from fastapi.responses import StreamingResponse
-from .terminal_handler import handle_terminal_ws
+from .utils.terminal_handler import handle_terminal_ws
 from .compiler import PipelineCompiler
-from .flow_store import load_flow, save_flow, list_flows, delete_flow
-from .devices import get_all_devices
+from .utils.flow_store import load_flow, save_flow, list_flows, delete_flow
+from .utils.devices import get_all_devices
 
 router = APIRouter()
 
@@ -109,7 +109,7 @@ async def api_run_flow(request: Request):
 
     async def event_stream():
         # First, send the execution order
-        from .graph_utils import get_execution_order, build_node_map, wire_edges
+        from .utils.graph_utils import get_execution_order, build_node_map, wire_edges
         node_map = build_node_map(nodes)
         wire_edges(node_map, edges)
         order = get_execution_order(start_node_id, node_map)

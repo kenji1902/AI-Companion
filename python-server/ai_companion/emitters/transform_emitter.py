@@ -14,13 +14,13 @@ from ..compiler_helpers.ast_builder import (
     if_stmt, name, constant, lambda_def, tuple_lit, list_lit,
     getattr_chain,
 )
-from ..emitter_utils import (
+from ..utils.emitter_utils import (
     resolve_inputs_stmts,
     make_result_dict,
     store_result,
     on_node_result_call,
 )
-from ..emitter_fn_deps import emit_fn_dependency_block
+from ..utils.emitter_fn_deps import emit_fn_dependency_block
 
 
 class TransformEmitter(BaseEmitter):
@@ -153,7 +153,7 @@ class TransformEmitter(BaseEmitter):
         if not skip_if_none_outputs:
             return stmts
 
-        from ..graph_utils import find_downstream_nodes
+        from ..utils.graph_utils import find_downstream_nodes
 
         out_handle_prefix = "out-"
         for edge in entry["downstream_edges"]:

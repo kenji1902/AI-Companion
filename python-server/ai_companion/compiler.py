@@ -25,9 +25,9 @@ import json
 import hashlib
 from collections import deque
 from .emitters import get_emitter
-from .emitter_wrapper import wrap_node_execution
-from .graph_utils import find_all_reachable_nodes, find_downstream_nodes
-from .compiler_tracer import CompilerTracer
+from .utils.emitter_wrapper import wrap_node_execution
+from .utils.graph_utils import find_all_reachable_nodes, find_downstream_nodes
+from .utils.compiler_tracer import CompilerTracer
 from .compiler_phases.phase1_analyze import (
     GraphAnalyzer, AnalysisResult,
     VAR_PREFIX, FN_PREFIX, ASYNC_OUTPUT_HANDLE, VOICE_CONFIG_HANDLE,
@@ -1027,7 +1027,7 @@ class PipelineCompiler:
             return [], []
 
         # Load the scope flow document from the database
-        from .flow_store import load_flow
+        from .utils.flow_store import load_flow
         scope_flow = load_flow(scope_flow_id)
         if not scope_flow:
             return [], []
@@ -1250,7 +1250,7 @@ class PipelineCompiler:
         if async_output_map is None:
             async_output_map = {}
         
-        from .emitter_wrapper import build_skip_return_block
+        from .utils.emitter_wrapper import build_skip_return_block
         
         # Pre-compute join ref counts (number of upstream edges for each join).
         # Counts TOTAL incoming edges, not unique source nodes.

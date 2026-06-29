@@ -17,7 +17,7 @@ from ..compiler_helpers.ast_builder import (
     assign, call, subsc, subsc_store, dict_lit, if_not_in, compare,
     if_stmt, name, constant, list_lit,
 )
-from ..emitter_utils import (
+from ..utils.emitter_utils import (
     resolve_inputs_stmts,
     store_result,
     on_node_result_call,

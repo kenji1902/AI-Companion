@@ -14,7 +14,7 @@ from .emitter_utils import (
     store_result,
     on_node_result_call,
 )
-from .emitters.context import EmitContext
+from ..emitters.context import EmitContext
 
 
 def wrap_node_execution(node_id: str, node_type: str, node: dict,

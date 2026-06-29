@@ -5,7 +5,7 @@ Provides typed schemas for each node type's config, with validation
 and default-value application. Catches typos and frontend/backend drift.
 
 Usage:
-    from .node_schemas import validate_config, SCHEMAS
+    from ai_companion.utils.node_schemas import validate_config, SCHEMAS
 
     validated_config = validate_config(node["type"], node.get("config", {}))
     # Raises ConfigValidationError on invalid config, or returns validated dict

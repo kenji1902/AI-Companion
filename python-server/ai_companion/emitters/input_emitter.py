@@ -18,7 +18,7 @@ from ..compiler_helpers.ast_builder import (
     assign, call, subsc, subsc_store, dict_lit,
     name, constant, getattr_chain,
 )
-from ..emitter_utils import make_result_dict, store_result, on_node_result_call
+from ..utils.emitter_utils import make_result_dict, store_result, on_node_result_call
 
 
 class InputEmitter(BaseEmitter):

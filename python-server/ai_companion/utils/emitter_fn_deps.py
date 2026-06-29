@@ -63,7 +63,7 @@ def emit_fn_dependency_block(source_id, fn_name, is_async,
     Raises:
         CircularDependencyError: If a circular fn-handle dependency is detected.
     """
-    from .emitters import get_emitter
+    from ..emitters import get_emitter
     
     # ── Cycle detection ──
     if _resolving_chain is None:
@@ -257,7 +257,7 @@ def emit_fn_dependency_block(source_id, fn_name, is_async,
             )
     elif source_emitter:
         # Non-transform node: use its emitter with EmitContext
-        from .emitters.context import EmitContext
+        from ..emitters.context import EmitContext
         _fn_emit_ctx = EmitContext(
             node_id=source_id, node=source_node,
             inputs_schema=source_regular_schemas,
