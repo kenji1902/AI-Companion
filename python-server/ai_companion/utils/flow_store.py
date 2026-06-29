@@ -10,7 +10,7 @@ import sqlite3
 from pathlib import Path
 
 # Python owns the data
-DB_DIR = Path(__file__).resolve().parent.parent / "data"
+DB_DIR = Path(__file__).resolve().parent.parent.parent / "data"
 DB_PATH = DB_DIR / "companion.db"
 
 
